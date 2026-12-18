@@ -1,0 +1,600 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  UNIFORM_MANIFEST_TIER,
+  buildCreateParameters,
+  encodeManifest,
+  initSdkNode,
+  manifestId,
+  manifestKey,
+  openManifest,
+  randomSeed,
+  signManifest,
+  type ManifestBody,
+} from "@anomapay/core";
+import {
+  AuthorityVerifyingKey,
+  Digest,
+  NullifierKey,
+  Resource,
+  TransferBuilder,
+  calculateLabelRef,
+  calculateValueRefFromAuth,
+  createUserKeyringFromIkm,
+  extractUserPublicKeys,
+  randomBytes,
+  type AppResource,
+  type SupportedChainConfig,
+  type TokenRegistry,
+} from "@anomaorg/anoma-app-sdk";
+import {
+  ALLOWED_CIPHERTEXT_SIZES,
+  DEFAULT_ACTION_EXECUTED_TOPIC,
+  DEFAULT_MANIFEST_TTL_SECONDS,
+  HEADER_SIZE_TIER,
+  HEADER_UPLOAD_GATE,
+  HEADER_UPLOAD_PUBKEY,
+  HEADER_UPLOAD_SIG,
+  MANIFEST_CACHE_CONTROL,
+  MAX_CIPHERTEXT_BYTES,
+  MemoryKV,
+  computeUploadHmac,
+  createWorkerApp,
+  decodeActionExecutedNullifiers,
+  mergeNullifiers,
+  signManifestUpload,
+  syncNullifiersFromRpc,
+  type WorkerEnv,
+} from "../src/index.js";
+
+const VALID_ID = "ABCDEFGHIJKLMNOPQRSTUV"; // 22 base64url chars
+const NF_A = "aa".repeat(32);
+const NF_B = "bb".repeat(32);
+const NF_C = "cc".repeat(32);
+const NF_POISON = "de".repeat(32);
+
+function makeEnv(kv = new MemoryKV(), overrides: Partial<WorkerEnv> = {}): WorkerEnv {
+  return {
+    SHHONGBAO_KV: kv,
+    CHAIN_ID: "56",
+    PROTOCOL_ADAPTER: "0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b",
+    ACTION_EXECUTED_TOPIC: DEFAULT_ACTION_EXECUTED_TOPIC,
+    PRIMARY_RPC_URL: "https://primary.rpc.invalid",
+    SECONDARY_RPC_URL: "https://secondary.rpc.invalid",
+    CONFIRMATION_LAG_BLOCKS: "15",
+    MAX_RPC_DIVERGENCE_BLOCKS: "20",
+    MANIFEST_TTL_SECONDS: String(DEFAULT_MANIFEST_TTL_SECONDS),
+    RATE_LIMIT_PER_IP_PER_MINUTE: "10",
+    CORS_ORIGIN: "https://shhongbao.sidecoo.com,https://shhongbao-app.pages.dev",
+    ...overrides,
+  };
+}
+
+function makeBlob(size: number, fill = 7): Uint8Array {
+  return new Uint8Array(size).fill(fill);
+}
+
+/** ABI-encodes `ActionExecuted(bytes32,bytes32[],bytes32[],bytes32[],bytes32[])` with `nullifiers[]` populated. */
+function encodeActionExecutedData(nullifiers: string[]): string {
+  const padWord = (n: number | bigint) => BigInt(n).toString(16).padStart(64, "0");
+  const root = "11".repeat(32);
+  const offNullifiers = 5 * 32;
+  const offEmpty = offNullifiers + (1 + nullifiers.length) * 32;
+  const words = [
+    root,
+    padWord(offNullifiers),
+    padWord(offEmpty),
+    padWord(offEmpty),
+    padWord(offEmpty),
+    padWord(nullifiers.length),
+    ...nullifiers.map(n => n.replace(/^0x/, "").toLowerCase()),
+    padWord(0),
+  ];
+  return `0x${words.join("")}`;
+}
+
+describe("shhongbao worker: encrypted manifest storage (SHB-H01, SHB-H02, SHB-L05)", () => {
+  it("accepts a signed padded ciphertext with mandatory KV TTL, enforces write-once, and serves short 60s Cache-Control", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    const app = createWorkerApp({ now: () => 1_800_000_000 });
+    const ct = makeBlob(ALLOWED_CIPHERTEXT_SIZES[1], 0x42);
+    const auth = await signManifestUpload(VALID_ID, ct);
+
+    const putRes = await app.fetch(
+      new Request(`https://worker.invalid/m/${VALID_ID}`, {
+        method: "PUT",
+        headers: {
+          [HEADER_UPLOAD_PUBKEY]: auth.publicKey,
+          [HEADER_UPLOAD_SIG]: auth.signature,
+          "cf-connecting-ip": "203.0.113.10",
+        },
+        body: new Uint8Array(ct),
+      }),
+      env,
+    );
+    expect(putRes.status).toBe(201);
+    expect(putRes.headers.get("x-shhongbao-no-logs")).toBe("true");
+    expect(putRes.headers.get("access-control-allow-origin")).toBe("https://shhongbao.sidecoo.com");
+
+    // Preview Pages origin is permitted when listed; untrusted origins are NOT reflected
+    const previewHealth = await app.fetch(
+      new Request("https://worker.invalid/health", { headers: { origin: "https://shhongbao-app.pages.dev" } }),
+      env,
+    );
+    expect(previewHealth.headers.get("access-control-allow-origin")).toBe("https://shhongbao-app.pages.dev");
+    const evilHealth = await app.fetch(
+      new Request("https://worker.invalid/health", { headers: { origin: "https://evil.example" } }),
+      env,
+    );
+    expect(evilHealth.headers.get("access-control-allow-origin")).toBe("https://shhongbao.sidecoo.com");
+    expect(await putRes.json()).toEqual({
+      id: VALID_ID,
+      sizeTier: 16384,
+      storedAt: 1_800_000_000,
+      expiresAt: 1_800_000_000 + DEFAULT_MANIFEST_TTL_SECONDS,
+      expirationTtl: DEFAULT_MANIFEST_TTL_SECONDS,
+      writeOnce: true,
+    });
+    // SHB-H01: KV entry MUST have explicit expirationTtl (30 days)
+    expect(kv.ttlOf(`m:${VALID_ID}`)).toBe(DEFAULT_MANIFEST_TTL_SECONDS);
+
+    // Write-once: second PUT for same id is rejected with 409
+    const dupRes = await app.fetch(
+      new Request(`https://worker.invalid/m/${VALID_ID}`, {
+        method: "PUT",
+        headers: {
+          [HEADER_UPLOAD_PUBKEY]: auth.publicKey,
+          [HEADER_UPLOAD_SIG]: auth.signature,
+          "cf-connecting-ip": "203.0.113.10",
+        },
+        body: new Uint8Array(ct),
+      }),
+      env,
+    );
+    expect(dupRes.status).toBe(409);
+
+    // SHB-H02: GET returns short safe 60s Cache-Control (NEVER 1-year immutable)
+    const getRes = await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}`), env);
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("cache-control")).toBe(MANIFEST_CACHE_CONTROL);
+    expect(getRes.headers.get("cache-control")).not.toContain("immutable");
+    expect(getRes.headers.get("cache-control")).not.toContain("31536000");
+    expect(getRes.headers.get(HEADER_UPLOAD_PUBKEY)).toBe(auth.publicKey);
+    expect(getRes.headers.get(HEADER_UPLOAD_SIG)).toBe(auth.signature);
+    expect(getRes.headers.get(HEADER_SIZE_TIER)).toBe("16384");
+    expect(new Uint8Array(await getRes.arrayBuffer())).toEqual(ct);
+
+    // Variant: ?format=json also emits short Cache-Control
+    const jsonRes = await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}?format=json`), env);
+    expect(jsonRes.status).toBe(200);
+    expect(jsonRes.headers.get("cache-control")).toBe(MANIFEST_CACHE_CONTROL);
+  });
+
+  it("SHB-H01: enforces per-IP rate limiting (429 + Retry-After) and optional Bearer / HMAC upload gates", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv, { RATE_LIMIT_PER_IP_PER_MINUTE: "2" });
+    const app = createWorkerApp({ now: () => 1_800_000_000 });
+
+    // Two writes from IP A succeed; third write hits 429
+    for (let i = 0; i < 3; i++) {
+      const id = `RL${i}ABCDEFGHIJKLMNOPQRS`;
+      const ct = makeBlob(ALLOWED_CIPHERTEXT_SIZES[0], i + 1);
+      const auth = await signManifestUpload(id, ct);
+      const res = await app.fetch(
+        new Request(`https://worker.invalid/m/${id}`, {
+          method: "PUT",
+          headers: {
+            [HEADER_UPLOAD_PUBKEY]: auth.publicKey,
+            [HEADER_UPLOAD_SIG]: auth.signature,
+            "cf-connecting-ip": "198.51.100.5",
+          },
+          body: new Uint8Array(ct),
+        }),
+        env,
+      );
+      expect(res.status).toBe(i < 2 ? 201 : 429);
+      if (i === 2) expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    }
+
+    // Variant: different IP B is not blocked by IP A's quota
+    const idB = "RLBABCDEFGHIJKLMNOPQRS";
+    const ctB = makeBlob(ALLOWED_CIPHERTEXT_SIZES[0], 9);
+    const authB = await signManifestUpload(idB, ctB);
+    const resB = await app.fetch(
+      new Request(`https://worker.invalid/m/${idB}`, {
+        method: "PUT",
+        headers: {
+          [HEADER_UPLOAD_PUBKEY]: authB.publicKey,
+          [HEADER_UPLOAD_SIG]: authB.signature,
+          "cf-connecting-ip": "198.51.100.99",
+        },
+        body: new Uint8Array(ctB),
+      }),
+      env,
+    );
+    expect(resB.status).toBe(201);
+
+    // Optional Bearer token + HMAC upload gate
+    const gatedEnv = makeEnv(new MemoryKV(), {
+      UPLOAD_AUTH_TOKEN: "top-secret-sponsor-token",
+      UPLOAD_HMAC_SECRET: "hmac-shared-secret-key",
+    });
+    const gatedApp = createWorkerApp();
+    const gId = "GATEABCDEFGHIJKLMNOPQR";
+    const gCt = makeBlob(ALLOWED_CIPHERTEXT_SIZES[1], 5);
+    const gAuth = await signManifestUpload(gId, gCt);
+
+    // Missing bearer -> 401
+    const rNoBearer = await gatedApp.fetch(
+      new Request(`https://worker.invalid/m/${gId}`, {
+        method: "PUT",
+        headers: { [HEADER_UPLOAD_PUBKEY]: gAuth.publicKey, [HEADER_UPLOAD_SIG]: gAuth.signature },
+        body: new Uint8Array(gCt),
+      }),
+      gatedEnv,
+    );
+    expect(rNoBearer.status).toBe(401);
+
+    // Valid bearer but missing HMAC -> 401
+    const rNoHmac = await gatedApp.fetch(
+      new Request(`https://worker.invalid/m/${gId}`, {
+        method: "PUT",
+        headers: {
+          authorization: "Bearer top-secret-sponsor-token",
+          [HEADER_UPLOAD_PUBKEY]: gAuth.publicKey,
+          [HEADER_UPLOAD_SIG]: gAuth.signature,
+        },
+        body: new Uint8Array(gCt),
+      }),
+      gatedEnv,
+    );
+    expect(rNoHmac.status).toBe(401);
+
+    // Valid bearer + valid HMAC -> 201
+    const mac = await computeUploadHmac(gId, gCt, "hmac-shared-secret-key");
+    const rOk = await gatedApp.fetch(
+      new Request(`https://worker.invalid/m/${gId}`, {
+        method: "PUT",
+        headers: {
+          authorization: "Bearer top-secret-sponsor-token",
+          [HEADER_UPLOAD_GATE]: mac,
+          [HEADER_UPLOAD_PUBKEY]: gAuth.publicKey,
+          [HEADER_UPLOAD_SIG]: gAuth.signature,
+        },
+        body: new Uint8Array(gCt),
+      }),
+      gatedEnv,
+    );
+    expect(rOk.status).toBe(201);
+  });
+
+  it("supports all three padded tiers (4 KB, 16 KB, 64 KB) and rejects any non-tier or oversized payload", async () => {
+    const app = createWorkerApp();
+    const env = makeEnv();
+
+    for (const [idx, size] of ALLOWED_CIPHERTEXT_SIZES.entries()) {
+      const id = `TIER${idx}ABCDEFGHIJKLMNOPQ`;
+      const ct = makeBlob(size, idx + 1);
+      const auth = await signManifestUpload(id, ct);
+      const res = await app.fetch(
+        new Request(`https://worker.invalid/m/${id}`, {
+          method: "PUT",
+          headers: { [HEADER_UPLOAD_PUBKEY]: auth.publicKey, [HEADER_UPLOAD_SIG]: auth.signature },
+          body: new Uint8Array(ct),
+        }),
+        env,
+      );
+      expect(res.status).toBe(201);
+    }
+
+    const badCt = makeBlob(ALLOWED_CIPHERTEXT_SIZES[0] - 1);
+    const badAuth = await signManifestUpload(VALID_ID, badCt);
+    const badRes = await app.fetch(
+      new Request(`https://worker.invalid/m/${VALID_ID}`, {
+        method: "PUT",
+        headers: { [HEADER_UPLOAD_PUBKEY]: badAuth.publicKey, [HEADER_UPLOAD_SIG]: badAuth.signature },
+        body: new Uint8Array(badCt),
+      }),
+      env,
+    );
+    expect(badRes.status).toBe(400);
+
+    const bigCt = makeBlob(MAX_CIPHERTEXT_BYTES + 1);
+    const bigAuth = await signManifestUpload(VALID_ID, bigCt);
+    const bigRes = await app.fetch(
+      new Request(`https://worker.invalid/m/${VALID_ID}`, {
+        method: "PUT",
+        headers: { [HEADER_UPLOAD_PUBKEY]: bigAuth.publicKey, [HEADER_UPLOAD_SIG]: bigAuth.signature },
+        body: new Uint8Array(bigCt),
+      }),
+      env,
+    );
+    expect(bigRes.status).toBe(413);
+  });
+
+  it("rejects missing, forged, tampered-ciphertext, or wrong-id upload signatures with 401", async () => {
+    const app = createWorkerApp();
+    const env = makeEnv();
+    const ct = makeBlob(ALLOWED_CIPHERTEXT_SIZES[0], 9);
+    const auth = await signManifestUpload(VALID_ID, ct);
+
+    expect((await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}`, { method: "PUT", body: new Uint8Array(ct) }), env)).status).toBe(401);
+
+    const tampered = ct.slice();
+    tampered[100] = (tampered[100] as number) ^ 1;
+    expect(
+      (await app.fetch(
+        new Request(`https://worker.invalid/m/${VALID_ID}`, {
+          method: "PUT",
+          headers: { [HEADER_UPLOAD_PUBKEY]: auth.publicKey, [HEADER_UPLOAD_SIG]: auth.signature },
+          body: new Uint8Array(tampered),
+        }),
+        env,
+      )).status,
+    ).toBe(401);
+
+    const otherId = "ZZZZZZZZZZZZZZZZZZZZZZ";
+    expect(
+      (await app.fetch(
+        new Request(`https://worker.invalid/m/${otherId}`, {
+          method: "PUT",
+          headers: { [HEADER_UPLOAD_PUBKEY]: auth.publicKey, [HEADER_UPLOAD_SIG]: auth.signature },
+          body: new Uint8Array(ct),
+        }),
+        env,
+      )).status,
+    ).toBe(401);
+
+    expect(
+      (await app.fetch(
+        new Request(`https://worker.invalid/m/${VALID_ID}`, {
+          method: "PUT",
+          headers: { [HEADER_UPLOAD_PUBKEY]: "not-valid-key", [HEADER_UPLOAD_SIG]: "not-valid-sig" },
+          body: new Uint8Array(ct),
+        }),
+        env,
+      )).status,
+    ).toBe(401);
+  });
+
+  it("rejects malformed ids, disallowed methods, corrupted KV JSON (SHB-L05), and disables POST /nullifiers/check (SHB-M03)", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    const app = createWorkerApp();
+
+    expect((await app.fetch(new Request("https://worker.invalid/m/too-short"), env)).status).toBe(400);
+    expect((await app.fetch(new Request("https://worker.invalid/m/%2e%2e%2fetc%2fpasswd"), env)).status).toBe(400);
+    expect((await app.fetch(new Request("https://worker.invalid/m/../etc/passwd"), env)).status).toBe(404);
+    expect((await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}`), env)).status).toBe(404);
+    expect((await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}`, { method: "DELETE" }), env)).status).toBe(405);
+    expect((await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}`, { method: "OPTIONS" }), env)).status).toBe(204);
+
+    // SHB-L05: corrupted KV record returns clean 500 JSON error instead of throwing
+    await kv.put(`m:${VALID_ID}`, "{not-valid-json");
+    const corruptRes = await app.fetch(new Request(`https://worker.invalid/m/${VALID_ID}`), env);
+    expect(corruptRes.status).toBe(500);
+    expect(await corruptRes.json()).toMatchObject({ error: expect.stringMatching(/corrupted/i) });
+
+    // SHB-M03: per-share POST /nullifiers/check is disabled (410 Gone)
+    const checkRes = await app.fetch(
+      new Request("https://worker.invalid/nullifiers/check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ nullifiers: [NF_A] }),
+      }),
+      env,
+    );
+    expect(checkRes.status).toBe(410);
+  });
+});
+
+describe("shhongbao worker: hardened dual-RPC nullifier sync (SHB-H03)", () => {
+  it("enforces ActionExecuted topic0 filter, 15-block confirmation lag, and ignores wrong-topic logs", async () => {
+    const kv = new MemoryKV();
+    const validLog = { topics: [DEFAULT_ACTION_EXECUTED_TOPIC], data: encodeActionExecutedData([NF_A, NF_B]) };
+    const wrongTopicLog = { topics: [`0x${"99".repeat(32)}`], data: encodeActionExecutedData([NF_POISON]) };
+    expect(decodeActionExecutedNullifiers(validLog.data)).toEqual([NF_A, NF_B]);
+
+    let capturedFilter: Record<string, unknown> | undefined;
+    const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
+      if (body.method === "eth_blockNumber") {
+        // primary = 10000, secondary = 9998 (divergence = 2 <= 20); min = 9998 -> confirmedHead = 9998 - 15 = 9983
+        const block = url.includes("primary") ? "0x2710" : "0x270e";
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        capturedFilter = body.params[0] as Record<string, unknown>;
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [validLog, wrongTopicLog] }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const app = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_000_500 });
+    const env = makeEnv(kv);
+    const report = await app.scheduled({}, env);
+
+    // 1. Mandatory topic0 filter sent in eth_getLogs (never undefined!)
+    expect(capturedFilter?.topics).toEqual([DEFAULT_ACTION_EXECUTED_TOPIC]);
+    // 2. Confirmed head strictly trails min(10000, 9998) by 15 blocks -> 9983 (0x26ff), NEVER tip 10000
+    expect(capturedFilter?.toBlock).toBe(`0x${(9998 - 15).toString(16)}`);
+    expect(report?.status).toBe("synced");
+    expect(report?.committed).toBe(true);
+    expect(report?.toBlock).toBe(9983);
+    expect(report?.addedNullifiers).toBe(2);
+
+    // 3. Wrong-topic log was filtered out (NF_POISON NOT ingested)
+    const snapRes = await app.fetch(new Request("https://worker.invalid/nullifiers"), env);
+    const snap = (await snapRes.json()) as { count: number; nullifiers: string[]; toBlock: number; secondaryRpcVerified: boolean };
+    expect(snap.count).toBe(2);
+    expect(snap.nullifiers).toEqual([NF_A, NF_B]);
+    expect(snap.nullifiers).not.toContain(NF_POISON);
+    expect(snap.toBlock).toBe(9983);
+    expect(snap.secondaryRpcVerified).toBe(true);
+  });
+
+  it("SHB-H03 original counterexample: fails closed on 500-block RPC divergence (NEVER calls eth_getLogs or writes KV)", async () => {
+    const kv = new MemoryKV();
+    await mergeNullifiers(kv, [NF_C], { toBlock: 5000 });
+    let getLogsCalled = false;
+
+    const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
+      if (body.method === "eth_blockNumber") {
+        // primary = 10000, secondary = 9500 (500-block divergence > 20)
+        const block = url.includes("primary") ? "0x2710" : "0x251c";
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        getLogsCalled = true;
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: [{ topics: [DEFAULT_ACTION_EXECUTED_TOPIC], data: encodeActionExecutedData([NF_POISON]) }] }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const report = await syncNullifiersFromRpc({
+      kv,
+      primaryRpcUrl: "https://primary.rpc.invalid",
+      secondaryRpcUrl: "https://secondary.rpc.invalid",
+      maxDivergenceBlocks: 20,
+      fetchFn: mockFetch,
+    });
+    expect(report.status).toBe("degraded");
+    expect(report.committed).toBe(false);
+    expect(report.secondaryRpcVerified).toBe(false);
+    expect(report.divergenceBlocks).toBe(500);
+    expect(getLogsCalled).toBe(false);
+
+    // KV state MUST remain untouched (still block 5000, only NF_C, no NF_POISON)
+    const app = createWorkerApp();
+    const snap = (await (await app.fetch(new Request("https://worker.invalid/nullifiers"), makeEnv(kv))).json()) as {
+      nullifiers: string[];
+      toBlock: number;
+    };
+    expect(snap.toBlock).toBe(5000);
+    expect(snap.nullifiers).toEqual([NF_C]);
+  });
+
+  it("SHB-H03 variant: fails closed when secondary RPC is unreachable or missing, and rejects invalid topic0", async () => {
+    const kv = new MemoryKV();
+    const unreachableFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
+      if (url.includes("secondary")) throw new TypeError("secondary rpc down");
+      if (body.method === "eth_blockNumber") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x2710" }), { status: 200 });
+      }
+      throw new Error("eth_getLogs should not be reached when secondary is down");
+    };
+
+    const rDown = await syncNullifiersFromRpc({
+      kv,
+      primaryRpcUrl: "https://primary.rpc.invalid",
+      secondaryRpcUrl: "https://secondary.rpc.invalid",
+      fetchFn: unreachableFetch,
+    });
+    expect(rDown.status).toBe("degraded");
+    expect(rDown.committed).toBe(false);
+
+    const rNoSec = await syncNullifiersFromRpc({
+      kv,
+      primaryRpcUrl: "https://primary.rpc.invalid",
+      fetchFn: unreachableFetch,
+    });
+    expect(rNoSec.status).toBe("degraded");
+    expect(rNoSec.committed).toBe(false);
+
+    await expect(
+      syncNullifiersFromRpc({
+        kv,
+        primaryRpcUrl: "https://primary.rpc.invalid",
+        secondaryRpcUrl: "https://secondary.rpc.invalid",
+        actionExecutedTopic: "not-a-topic",
+        fetchFn: unreachableFetch,
+      }),
+    ).rejects.toThrow(RangeError);
+  });
+});
+
+describe("end-to-end integration with @anomapay/core: Worker stays blind to amounts & greeting", () => {
+  beforeAll(async () => {
+    await initSdkNode();
+  });
+
+  it("stores uniform 16,412 B encrypted @anomapay/core manifest with zero plaintext leakage and round-trips cleanly", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    const app = createWorkerApp();
+
+    const sender = createUserKeyringFromIkm(new Uint8Array(32).fill(7), "anoma-pay:keyring-seed");
+    const feeKr = createUserKeyringFromIkm(new Uint8Array(32).fill(8), "anoma-pay:keyring-seed");
+    const logicRef = "22".repeat(32);
+    const forwarder = "0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607" as const;
+    const usdt = "0x55d398326f99059fF775485246999027B3197955" as const;
+    const pa = "0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b" as const;
+    const chain: SupportedChainConfig = {
+      chainId: 56, enabled: true, testnet: false, protocolAdapterAddress: pa, transferLogicVerifyingKey: logicRef,
+      forwarderAddress: forwarder, percentageFee: 0, baseFee: 0, resourceFee: 0, genericCallForwarderAddress: forwarder,
+      genericCallLogicVerifyingKey: logicRef, network: "bsc", tokens: [], feePublicKeys: extractUserPublicKeys(feeKr),
+    };
+    const token: TokenRegistry = { address: usdt, decimals: 18, name: "USDT", symbol: "USDT", network: "bsc", feeEnabled: true };
+    const senderPub = extractUserPublicKeys(sender);
+    const senderEnc = Resource.create(
+      Digest.fromHex(logicRef),
+      calculateLabelRef(forwarder, usdt),
+      10_000n,
+      calculateValueRefFromAuth(
+        new AuthorityVerifyingKey(senderPub.authorityPublicKey),
+        `0x${Array.from(senderPub.encryptionPublicKey, b => b.toString(16).padStart(2, "0")).join("")}`,
+      ),
+      false,
+      Digest.fromBytes(randomBytes()),
+      new NullifierKey(sender.nullifierKeyPair.nk).commit(),
+    ).encode();
+    const senderRes: AppResource = { ...senderEnc, chainId: 56, network: "bsc", erc20TokenAddress: usdt, forwarder };
+
+    const S = randomSeed();
+    const builder = await TransferBuilder.init(logicRef);
+    const built = buildCreateParameters({
+      builder, chain, token, sender, senderResources: [senderRes], S, amounts: [3000n, 4000n], feeAmount: 100n, pad: true,
+    });
+    const secretGreeting = "Gong Xi Fa Cai — Secret Payroll Bonus 7000";
+    const body: ManifestBody = {
+      v: 1, chainId: 56, pa, forwarder, logicRef: `0x${logicRef}`, token: usdt, decimals: 18, N: 2, mode: "random",
+      total: "7000", amounts: ["3000", "4000"], shares: built.shares, createTx: `0x${"ab".repeat(32)}`,
+      createdAt: 1_800_000_000, expiresAt: 1_800_086_400, message: secretGreeting,
+    };
+    const signed = signManifest(body, sender.authorityKeyPair.privateKey);
+    const blob = encodeManifest(signed, manifestKey(S), undefined, UNIFORM_MANIFEST_TIER);
+    expect(blob.byteLength).toBe(16_412);
+    const id = manifestId(S);
+    const uploadAuth = await signManifestUpload(id, blob);
+
+    const putRes = await app.fetch(
+      new Request(`https://worker.invalid/m/${id}`, {
+        method: "PUT",
+        headers: { [HEADER_UPLOAD_PUBKEY]: uploadAuth.publicKey, [HEADER_UPLOAD_SIG]: uploadAuth.signature },
+        body: new Uint8Array(blob),
+      }),
+      env,
+    );
+    expect(putRes.status).toBe(201);
+
+    const dump = JSON.stringify(kv.rawDump());
+    expect(dump).not.toContain("Gong Xi Fa Cai");
+    expect(dump).not.toContain("7000");
+    expect(dump).not.toContain(signed.senderSig.publicKey);
+
+    const getRes = await app.fetch(new Request(`https://worker.invalid/m/${id}`), env);
+    expect(getRes.status).toBe(200);
+    const fetchedBlob = new Uint8Array(await getRes.arrayBuffer());
+    const opened = openManifest(fetchedBlob, manifestKey(S));
+    expect(opened.body.message).toBe(secretGreeting);
+    expect(opened.body.amounts).toEqual(["3000", "4000"]);
+  });
+});

@@ -1,0 +1,17 @@
+{
+  "actors": ["public", "link holder", "sender", "AnomaPay prover", "AnomaPay indexer", "sidecoo service"],
+  "facts": [
+    { "fact": "Sender identity (Pay Address public keys)", "visible_to": ["sender", "AnomaPay prover"], "granted_to": ["link holder", "AnomaPay indexer"], "how": "Spent resources are shielded; the prover receives the sender's public keys in the witness. Link holders see only the key that signs the manifest. The indexer learns it only if the sender registers a discovery key there." },
+    { "fact": "Total amount", "visible_to": ["link holder", "sender", "AnomaPay prover"], "how": "Resource plaintexts and the manifest, which is AES-GCM encrypted with a key derived from the link secret." },
+    { "fact": "Number of shares", "visible_to": ["link holder", "sender", "AnomaPay prover"], "how": "ActionExecuted lists every created commitment. Outputs are padded to 4/8/16/32 by default, so the public learns only the bucket." },
+    { "fact": "Amount of each share", "visible_to": ["link holder", "sender", "AnomaPay prover"], "how": "Inside the encrypted manifest; group-link holders see all amounts before claiming." },
+    { "fact": "Which share was claimed, and when", "visible_to": ["link holder", "sender", "AnomaPay prover"], "how": "Holders recompute each share's nullifier locally and look it up in the public nullifier set. The public sees only the time of a one-input shielded transaction." },
+    { "fact": "Who claimed a share", "visible_to": ["AnomaPay prover"], "granted_to": ["link holder", "AnomaPay indexer"], "how": "The claim output is encrypted to the claimer. A claimer may publish a signed note only link holders can read (P2); the indexer learns it only if the claimer registers a discovery key there." },
+    { "fact": "Claimer's EVM address", "visible_to": ["AnomaPay prover"], "granted_to": ["public", "link holder", "sender", "AnomaPay indexer", "sidecoo service"], "how": "Exists only if the claimer chooses to withdraw to an EVM address; that withdrawal is a public ERC-20 transfer." },
+    { "fact": "Greeting message", "visible_to": ["link holder", "sender"], "how": "Inside the encrypted manifest, padded to a fixed size; the sidecoo service stores ciphertext only." },
+    { "fact": "Link secret", "visible_to": ["link holder", "sender"], "how": "Kept in the URL fragment, which is never sent in HTTP requests, and removed from the address bar after reading. The chat platform that carries the link is a link holder. Code served by the site runs in the browser and could read it." },
+    { "fact": "That several requests concern the same packet", "visible_to": ["sidecoo service"], "how": "The manifest id is derived from the link secret, so the Worker can group a packet's requests." },
+    { "fact": "Client IP address", "visible_to": ["AnomaPay prover", "AnomaPay indexer", "sidecoo service"], "how": "Network-level privacy is out of scope; servers see the IP of each request." },
+    { "fact": "Deposits into and withdrawals out of the pool", "visible_to": ["public", "link holder", "sender", "AnomaPay prover", "AnomaPay indexer", "sidecoo service"], "how": "Entering or leaving the shielded pool is a public ERC-20 transfer with address and amount." }
+  ]
+}

@@ -1,0 +1,67 @@
+/** Minimal Cloudflare KVNamespace-compatible interface (zero Node dependencies). */
+export interface KVStore {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+/** Cloudflare Worker bindings environment. */
+export interface WorkerEnv {
+  SHHONGBAO_KV: KVStore;
+  CHAIN_ID?: string;
+  PROTOCOL_ADAPTER?: string;
+  ACTION_EXECUTED_TOPIC?: string;
+  PRIMARY_RPC_URL?: string;
+  SECONDARY_RPC_URL?: string;
+  CONFIRMATION_LAG_BLOCKS?: string;
+  MAX_RPC_DIVERGENCE_BLOCKS?: string;
+  START_BLOCK?: string;
+  MANIFEST_TTL_SECONDS?: string;
+  RATE_LIMIT_PER_IP_PER_MINUTE?: string;
+  /** Optional bearer token gate for private/sponsored deployments (SHB-H01). */
+  UPLOAD_AUTH_TOKEN?: string;
+  /** Optional HMAC-SHA256 secret for X-Shhongbao-Upload-Gate verification (SHB-H01). */
+  UPLOAD_HMAC_SECRET?: string;
+  CORS_ORIGIN?: string;
+}
+
+/** Opaque manifest record persisted in KV. The Worker never sees plaintext, amounts, S, or sender identity. */
+export interface StoredManifestRecord {
+  v: 1;
+  id: string;
+  ciphertextB64: string;
+  publicKey: string;
+  signature: string;
+  sizeTier: 4096 | 16384 | 65536;
+  storedAt: number;
+  expiresAt: number;
+}
+
+/** Full cached nullifier set snapshot served to clients for local comparison (spec 3.3.3). */
+export interface NullifierSnapshot {
+  v: 1;
+  chainId: number;
+  protocolAdapter: string;
+  fromBlock: number;
+  toBlock: number;
+  updatedAt: number;
+  nullifiers: string[];
+  secondaryRpcVerified: boolean;
+  secondaryRpcBlock: number | null;
+  advisory: string;
+}
+
+export interface SyncReport {
+  status: "synced" | "degraded" | "up-to-date";
+  committed: boolean;
+  reason?: string;
+  fromBlock: number;
+  toBlock: number;
+  confirmedHead: number | null;
+  addedNullifiers: number;
+  totalNullifiers: number;
+  secondaryRpcVerified: boolean;
+  secondaryRpcBlock: number | null;
+  divergenceBlocks: number | null;
+}
+
+export type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

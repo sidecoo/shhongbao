@@ -1,0 +1,23 @@
+name = "shhongbao-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+CHAIN_ID = "56"
+PROTOCOL_ADAPTER = "0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b"
+ACTION_EXECUTED_TOPIC = "0x4ce7c1102060be4f28b229199140fdd5112d4214fe9541bc9b23541e4592cc32"
+PRIMARY_RPC_URL = "https://bsc-dataseed.bnbchain.org"
+SECONDARY_RPC_URL = "https://bsc-dataseed1.defibit.io"
+CONFIRMATION_LAG_BLOCKS = "15"
+MAX_RPC_DIVERGENCE_BLOCKS = "20"
+MANIFEST_TTL_SECONDS = "2592000"
+RATE_LIMIT_PER_IP_PER_MINUTE = "10"
+CORS_ORIGIN = "https://shhongbao.sidecoo.com,https://shhongbao-app.pages.dev"
+
+[[kv_namespaces]]
+binding = "SHHONGBAO_KV"
+id = "REPLACE_WITH_PRODUCTION_KV_NAMESPACE_ID"
+preview_id = "REPLACE_WITH_PREVIEW_KV_NAMESPACE_ID"
+
+[triggers]
+crons = ["*/2 * * * *"]

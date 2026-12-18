@@ -1,0 +1,41 @@
+{
+  "note": "TEST ONLY seed. Frozen v1 vectors: any change means the derivation changed.",
+  "S": "0101010101010101010101010101010101010101010101010101010101010101",
+  "link": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+  "manifestKey": "c3c16db1ae02ee09f4da58dfe575720a9ab7a65923ed5d33b8de712a28a4bdf6",
+  "manifestId": "4dQKC0UAvE1Akf3L-qXitg",
+  "shares": [
+    {
+      "index": 0,
+      "ikm": "6c185df571d79d74ba2d5cbbafa8616f5fb2b1d4ffb8230ac3e03b462afb6547",
+      "authorityPublicKey": "02d8b730767beda610cafb5c2d459ea832b87d3cc8d0e591f06db631ca6f37f9cd",
+      "nullifierKeyCommitment": "a1202535cccf880595e68856c13ef56430025db48067c9a0cd291b28f8e7a0bf",
+      "discoveryPublicKey": "03adc9d0c8742b93590e26cb775c59b6aba91a025a79269f035fcdec848d349a52",
+      "encryptionPublicKey": "03a1504724b8bd97f75d29a692480f3e628d96ca037315584846f86f8186b8105c",
+      "payAddress": "3puCArhMsA95pg3faHdyQ1ffxD5zsGNiyFcA6MZsb1nTuo6Se3iUWp2rzhibnuzfx7UaH8CLHRkEJ2HxJj2PP4LHHGnw8EyBaj3CEFctvij7zfmtA7Uw5Yrunpdp8JnnxGhjijhzrZST3h1A5Ry8eyJB29GzdG5x8W316Ph1j4Qm2y8v5x3byXCY"
+    },
+    {
+      "index": 1,
+      "ikm": "d73642026696f79cb7cc8fcd10e08251fea1f26c8511f74fb419eefb594567e5",
+      "authorityPublicKey": "0243dd10c2284d30da86192b3332eff85531b64aedf6043c5aec7b91bc8215b378",
+      "nullifierKeyCommitment": "62e50ac88260873495217c56a3f972a6134ee0228016b9bc29f66f24de4a9d3e",
+      "discoveryPublicKey": "03517dc5087c0a9520a41ab83914caaf0dce6e8869dd729be1dd8e9765c5848beb",
+      "encryptionPublicKey": "034ab23d76e4e7224be36cf04ecd5cf0a5459c6e391ac9e45e15e7cb053a2bdc13",
+      "payAddress": "3FRQ4k2Ciskf56iVB3CRXu9NAtdBSknSBojnQpeDegVaMUrmNmg2mSoDZUZio9JXEtsVFRASMUvyzsKbshiSuAQi9Cpw7DaU125GFbqbg7hHW8ckqXWeppunvpLpDwj8pTRk2m1onXmNxHqNiZTBqbQ22AjuNccVNrghDebHbkkHwMoHjDJnNU5T"
+    },
+    {
+      "index": 12,
+      "ikm": "de6ff9fefac84f2a4018efb12057d72326b66190bddd059b4c997f4fc74ea96d",
+      "authorityPublicKey": "026b65f3043e972e168b5de60dca20af7af4ef3428bc42873ea9539c8bcc0cf2ad",
+      "nullifierKeyCommitment": "d9d993ab2ca20cbcdb729f71a14981aa8e068ff5f2a83c603dd9084892580f2f",
+      "discoveryPublicKey": "033f629a56e536ec19aa6059520a78faddbd2bf663faea94e5604aef5206a968d2",
+      "encryptionPublicKey": "02e8276259bab01daab9ba46843226b61ecbe3397d921648f66f9eafe4b8c9ea9f",
+      "payAddress": "3QK8ixjPGeYA3ueDBhofNjgzWxtMLdyzTgygLqFVEXujAwnYL5KExWSAsCyZd3QmF76wRuEbe6CGJBo7BL8sErfBYTa3tbRmrNLd6c1qabqQjrcV6FcWpQFV6DFiM78EfUZvgydkd7ppLMcQGfreK5HgGbQpwuA5qSqaXJoDCF8LkfTyLZRm3AmH"
+    }
+  ],
+  "passphrase": {
+    "S_link": "0101010101010101010101010101010101010101010101010101010101010101",
+    "passphrase": "correct horse battery staple",
+    "seed": "9589902206ae2d8c32616fbf2d76cd76e4b62d97355955d4af822d5987b04df8"
+  }
+}
