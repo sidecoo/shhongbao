@@ -39,6 +39,7 @@ export interface FeeEstimate {
 export interface NetworkConfiguration {
   chain: string;
   chainId: number;
+  caip2ChainId?: string;
   enabled: boolean;
   testnet: boolean;
   protocolAdapterAddress: string;
@@ -46,15 +47,47 @@ export interface NetworkConfiguration {
   transferLogicVerifyingKey: string;
   forwarderAddress: string;
   percentageFee: number;
-  baseFee: number;
-  resourceFee: number;
+  baseFee?: number;
+  resourceFee?: number;
   feeDiscoveryPk: string;
   feeEncryptionPk: string;
   feeAuthorityPk: string;
   feeNullifierKeyCommitment: string;
   genericCallForwarderAddress: string;
   genericCallLogicVerifyingKey: string;
-  tokens: Omit<TokenRegistry, "network">[];
+  tokens: (Omit<TokenRegistry, "network"> & { kind?: string; swapProviders?: string[] })[];
+  settings?: { maxResources?: number };
+}
+
+export type LiveTransactionResult =
+  | { state: "completed"; txHash: string | null }
+  | { state: "failed"; error: string }
+  | { state: "pending"; status: string };
+
+/**
+ * Live v2 status parser: ONLY `completed` and `failed` are terminal.
+ * Any other status (including proving retries) remains `pending` so a live Permit2 signature
+ * is never mistakenly declared failed while it can still settle.
+ */
+export function readLiveResult(body: unknown): LiveTransactionResult {
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (b.status === "completed") {
+    const h =
+      typeof b.transactionHash === "string" && /^(?:0x)?[0-9a-fA-F]{64}$/.test(b.transactionHash)
+        ? `0x${b.transactionHash.replace(/^0x/i, "").toLowerCase()}`
+        : null;
+    return { state: "completed", txHash: h };
+  }
+  if (b.status === "failed") {
+    return {
+      state: "failed",
+      error: typeof b.error === "string" && b.error.trim() ? b.error.slice(0, 300) : "transaction failed",
+    };
+  }
+  return {
+    state: "pending",
+    status: typeof b.status === "string" && b.status.trim() ? b.status.slice(0, 40) : "pending",
+  };
 }
 export interface ConfigurationResponse { configurations: NetworkConfiguration[] }
 

@@ -8,6 +8,7 @@ import {
   verifyManifestUpload,
   verifyUploadHmac,
 } from "./auth.js";
+import { MemoryKV } from "./memory-kv.js";
 import {
   DEFAULT_ACTION_EXECUTED_TOPIC,
   DEFAULT_CONFIRMATION_LAG,
@@ -15,7 +16,7 @@ import {
   readNullifierSnapshot,
   syncNullifiersFromRpc,
 } from "./nullifiers.js";
-import type { FetchFn, StoredManifestRecord, SyncReport, WorkerEnv } from "./types.js";
+import type { FetchFn, KVStore, StoredManifestRecord, SyncReport, WorkerEnv } from "./types.js";
 
 export const HEADER_UPLOAD_PUBKEY = "x-shhongbao-upload-pubkey";
 export const HEADER_UPLOAD_SIG = "x-shhongbao-upload-sig";
@@ -136,6 +137,11 @@ function parseBoundedInt(raw: string | undefined, fallback: number, min: number,
 export function createWorkerApp(options: WorkerAppOptions = {}) {
   const nowSec = () => (options.now ? options.now() : Math.floor(Date.now() / 1000));
   const ipWriteWindows = new Map<string, number[]>();
+  const fallbackKv = new MemoryKV();
+  let lastLiveSyncSec = 0;
+  let lastSyncNote = "idle";
+
+  const resolveKv = (env: WorkerEnv): KVStore => env.SHHONGBAO_KV ?? fallbackKv;
 
   function checkAndRecordIpRateLimit(ip: string, limitPerMinute: number, now: number): { allowed: boolean; retryAfterSec: number } {
     const windowStart = now - 60;
@@ -157,6 +163,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
   }
 
   async function fetchHandler(request: Request, env: WorkerEnv): Promise<Response> {
+    const kv = resolveKv(env);
     const cors = resolveCorsOrigin(request, env.CORS_ORIGIN);
     const chainId = Number(env.CHAIN_ID ?? "56") || 56;
     const protocolAdapter = env.PROTOCOL_ADAPTER ?? DEFAULT_PROTOCOL_ADAPTER;
@@ -182,7 +189,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
     }
 
     if (method === "GET" && path === "/health") {
-      const snap = await readNullifierSnapshot(env.SHHONGBAO_KV, chainId, protocolAdapter);
+      const snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
       return jsonResponse(200, {
         ok: true,
         service: "shhongbao-worker",
@@ -197,6 +204,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         nullifierCount: snap.nullifiers.length,
         syncedToBlock: snap.toBlock,
         secondaryRpcVerified: snap.secondaryRpcVerified,
+        lastSyncNote,
       }, cors);
     }
 
@@ -262,7 +270,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         }
 
         // Write-once invariant (note: on eventually-consistent KV, clients ALSO verify link-anchored senderPubKeyPin).
-        const existing = await env.SHHONGBAO_KV.get(manifestKey(rawId));
+        const existing = await kv.get(manifestKey(rawId));
         if (existing !== null) {
           return jsonResponse(409, { error: "manifest already exists (write-once storage)" }, cors);
         }
@@ -279,12 +287,12 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
           storedAt,
           expiresAt,
         };
-        await env.SHHONGBAO_KV.put(manifestKey(rawId), JSON.stringify(record), { expirationTtl: manifestTtl });
+        await kv.put(manifestKey(rawId), JSON.stringify(record), { expirationTtl: manifestTtl });
         return jsonResponse(201, { id: rawId, sizeTier: tier, storedAt, expiresAt, expirationTtl: manifestTtl, writeOnce: true }, cors);
       }
 
       if (method === "GET") {
-        const raw = await env.SHHONGBAO_KV.get(manifestKey(rawId));
+        const raw = await kv.get(manifestKey(rawId));
         if (raw === null) {
           return jsonResponse(404, { error: "manifest not found" }, cors);
         }
@@ -315,7 +323,28 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
 
     // ---- Full Nullifier Set Snapshot (Spec 3.3.3: client compares locally) ----
     if (method === "GET" && path === "/nullifiers") {
-      const snap = await readNullifierSnapshot(env.SHHONGBAO_KV, chainId, protocolAdapter);
+      if (!env.SHHONGBAO_KV && env.PRIMARY_RPC_URL && nowSec() - lastLiveSyncSec >= 20) {
+        try {
+          const rep = await syncNullifiersFromRpc({
+            kv,
+            primaryRpcUrl: env.PRIMARY_RPC_URL,
+            secondaryRpcUrl: env.SECONDARY_RPC_URL,
+            protocolAdapter,
+            actionExecutedTopic: env.ACTION_EXECUTED_TOPIC ?? DEFAULT_ACTION_EXECUTED_TOPIC,
+            chainId,
+            confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
+            maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
+            maxBlockSpan: 1_000,
+            fetchFn: options.fetchFn,
+            now: nowSec,
+          });
+          lastSyncNote = rep.reason ? `${rep.status}: ${rep.reason}` : rep.status;
+          lastLiveSyncSec = nowSec();
+        } catch (err) {
+          lastSyncNote = `error: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+      const snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
       return jsonResponse(200, { ...snap, count: snap.nullifiers.length }, cors, {
         "x-shhongbao-source": "cache-advisory",
       });
@@ -338,7 +367,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
   async function scheduledHandler(_event: unknown, env: WorkerEnv): Promise<SyncReport | undefined> {
     if (!env.PRIMARY_RPC_URL) return undefined;
     return syncNullifiersFromRpc({
-      kv: env.SHHONGBAO_KV,
+      kv: resolveKv(env),
       primaryRpcUrl: env.PRIMARY_RPC_URL,
       secondaryRpcUrl: env.SECONDARY_RPC_URL,
       protocolAdapter: env.PROTOCOL_ADAPTER ?? DEFAULT_PROTOCOL_ADAPTER,
@@ -346,6 +375,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
       chainId: Number(env.CHAIN_ID ?? "56") || 56,
       confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
       maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
+      maxBlockSpan: 1_000,
       ...(env.START_BLOCK ? { startBlock: parseBoundedInt(env.START_BLOCK, 0, 0, Number.MAX_SAFE_INTEGER) } : {}),
       fetchFn: options.fetchFn,
       now: nowSec,

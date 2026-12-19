@@ -8,3 +8,8 @@ export * from "./build.js";
 export * from "./journal.js";
 export * from "./settlement.js";
 export * from "./bytes.js";
+export * from "./units.js";
+export * from "./live-pins.js";
+export * from "./permit2.js";
+export * from "./compact-fragment.js";
+export * from "./pay-fingerprint.js";

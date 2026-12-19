@@ -1,5 +1,5 @@
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://pay.prod.heliax.app https://galileo.prod.heliax.app https://shhongbao.sidecoo.com https://shhongbao-app.pages.dev https://bsc-dataseed.bnbchain.org https://bsc-dataseed1.defibit.io; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://pay.v2.prod.heliax.app https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev https://shhongbao.sidecoo.com https://shhongbao-app.pages.dev https://bsc-dataseed.bnbchain.org https://bsc-rpc.publicnode.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   X-Frame-Options: DENY
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer

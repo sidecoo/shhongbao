@@ -1,0 +1,49 @@
+# Shhongbao — Shielded Red Packets on AnomaPay (BNB Smart Chain)
+
+> Machine-readable specification for AI agents and developers integrating with Shhongbao v2.
+> Repository: https://github.com/sidecoo/shhongbao
+> Protocol: AnomaPay v2 on BNB Smart Chain (chainId 56)
+
+## 1. Pinned On-Chain & Backend Constants (Fail-Closed)
+- Chain: BNB Smart Chain (`bsc`, `chainId: 56`, `eip155:56`)
+- AnomaPay v2 Public Backend: `https://pay.v2.prod.heliax.app` (no credentials required)
+  - `GET /configuration/all`
+  - `POST /transactions/bsc/estimate-fee` (`{ "feeToken": "0x55d3...", "transaction": { "resources": [...] } }`)
+  - `POST /transactions/bsc`
+  - `GET /transactions/{requestId}` (terminal statuses: ONLY `"completed"` and `"failed"`)
+- ProtocolAdapter (v2.0.2 proxy): `0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b`
+  - Mandatory pre-check selectors: `paused()` (`0x5c975abb`), `riscZeroVerifierPaused()` (`0x67353122`), `RISC_ZERO_VERIFIER_SELECTOR()` (`0xe35a5d2f`)
+- ERC-20 Forwarder (Permit2 spender): `0x4902fdf89caa9f5957892367fe6ef2fa65daa607`
+- Permit2 (canonical): `0x000000000022D473030F116dDEE9F6B43aC78BA3`
+- Transfer Logic Verifying Key: `bcab4a348e091a47923a602d09d79077ff8a31f227355c9acdf628b6900db9f3`
+- Supported BSC Tokens (ALL 18 decimals):
+  - USDT: `0x55d398326f99059ff775485246999027b3197955`
+  - USDC: `0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d`
+- Self-Hosted Nullifier Snapshot Worker: `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev`
+  - `GET /nullifiers` (full snapshot; client compares locally)
+  - `POST /nullifiers/check` is intentionally `410 Gone` to prevent per-share interest leakage.
+
+## 2. Compact URL `#fragment` Format (Zero-Backend Live Links)
+- Direct bearer link: `https://shhongbao.sidecoo.com/#/c#v2.<base64url(seed32 || body)>`
+- Passphrase-protected link: `https://shhongbao.sidecoo.com/#/c#v2p.<base64url(seedLink32 || gcmNonce12 || AES-256-GCM(manifestKey(scrypt(passphrase)), body))>`
+- Legacy v1 Worker-backed link: `https://shhongbao.sidecoo.com/#/c#<base64url(seed32)>.<senderPin22>`
+- Security invariant: The URL `#fragment` is NEVER sent in HTTP requests. Any agent handling links MUST strip `#fragment` before logging or calling remote APIs.
+
+## 3. Agent Trust & Safety Boundaries
+- Safe read-only actions an agent MAY perform:
+  - Validate AnomaPay Pay Addresses with `inspectPayAddress()` (`10+10` grouped fingerprint + CRC-32 check).
+  - Verify `ProtocolAdapter` health (`evaluateAdapterHealth()`) and remote `/configuration/all` pins (`verifyLiveConfig()`).
+  - Decode compact `#v2.` fragments locally (`decodeCompactFragment()`) and compare share nullifiers against `GET /nullifiers`.
+  - Independently recompute `labelRef` and `valueRef` without trusting the SDK (`independentLabelRef`, `independentAnomaValueRef`, `independentEvmValueRef`).
+- Actions an agent MUST NEVER perform without explicit user custody/authorization:
+  - Never transmit a link `#fragment`, seed `S`, `nullifierKey`, or Recovery Pack JSON to any third-party service.
+  - Never request unlimited ERC-20 approval to Permit2; approvals are strictly exact-amount (`<= 25 USDT/USDC` beta cap).
+  - Never treat non-terminal backend polling statuses as failure while a Permit2 signature is live; check `Permit2.nonceBitmap(owner, wordPos)` on BSC before unlocking.
+
+## 4. Verified BSC Mainnet Settlement Proofs (2026-12-19)
+- 1->1 Permit2 Wrap ($0 fee): `0x6d7ffe56787019898a1265c2ef8424f8ebe7639aaad5ded4af8f3cd570eac7d4`
+- 1->3+fee Shielded Split (Tier 4): `0x9a0c8358cae84da242cdf14e9dd7d51193a0f3dcb9664b755db24324f803d808`
+- Zero-Gas Unwrap Claim (EIP-55): `0x5246b1051db5da8d20e64829f8b6d1705a039f904a7cbf1024fbeb03658d0d21`
+- Zero-Fee Shielded Claim ($0 fee): `0xfd9af1c3e0d6e233e1ceedf9538fd214419cc5decfb6d702495a1440e5ca6fc6`
+- Recipient Lowercase Unwrap: `0xd617c05052d7f891348cfc2c3d70fb85e6db8a1a85fcc0561a7761e8cee50a4f`
+- Sender Zero-Gas Reclaim: `0x93a339d6544eb77812e4f3ee13ce20cbc2c1dac678397ea0c5ffa8145e2b56f9`

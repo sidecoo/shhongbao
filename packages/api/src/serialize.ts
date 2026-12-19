@@ -1,15 +1,20 @@
 /**
  * Serialisation layer: SDK 2.0 `Parameters` (ordered `resources[]`) <-> request body.
  *
- * THE WIRE FORMAT IS NOT CONFIRMED. The only known format is the pre-1.0 one (`consumedResources` / `createdResources`,
- * resource fields in snake_case, bigint as a number/string). This module keeps the 2.0 order (a single ordered list,
- * each entry `{consumed: ...}` or `{created: ...}`) and applies the old snake_case rule to the `resource` object only
- * (as the old client did). Everything outside the `resource` object is passed through, bigint -> decimal string.
- * When Heliax confirms the real format, this is the only file that changes.
+ * Confirmed live on BSC mainnet against `https://pay.v2.prod.heliax.app/transactions/bsc` (v2.8.0, 2026-12-19):
+ *   - 1->1 Permit2 Wrap:       0x6d7ffe56787019898a1265c2ef8424f8ebe7639aaad5ded4af8f3cd570eac7d4
+ *   - 1->3+fee Shielded Split: 0x9a0c8358cae84da242cdf14e9dd7d51193a0f3dcb9664b755db24324f803d808
+ *   - Zero-gas Unwrap Claim:   0x5246b1051db5da8d20e64829f8b6d1705a039f904a7cbf1024fbeb03658d0d21
+ *   - Zero-fee Shielded Claim: 0xfd9af1c3e0d6e233e1ceedf9538fd214419cc5decfb6d702495a1440e5ca6fc6
+ *   - Recipient Unwrap:        0xd617c05052d7f891348cfc2c3d70fb85e6db8a1a85fcc0561a7761e8cee50a4f
+ *   - Sender Reclaim:          0x93a339d6544eb77812e4f3ee13ce20cbc2c1dac678397ea0c5ffa8145e2b56f9
+ *
+ * Single ordered `resources[]` array; each entry `{consumed}` or `{created}` with `resource` keys in snake_case,
+ * outer fields in camelCase, and bigint values serialised as decimal strings.
  */
 import type { Parameters, ParametersResource } from "@anomaorg/anoma-app-sdk";
 
-export const WIRE_FORMAT_CONFIRMED = false;
+export const WIRE_FORMAT_CONFIRMED = true;
 
 const camelToSnake = (k: string): string => k.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`).replace(/^_/, "");
 const snakeToCamel = (k: string): string => k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());

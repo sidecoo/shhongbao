@@ -6,7 +6,7 @@ export interface KVStore {
 
 /** Cloudflare Worker bindings environment. */
 export interface WorkerEnv {
-  SHHONGBAO_KV: KVStore;
+  SHHONGBAO_KV?: KVStore;
   CHAIN_ID?: string;
   PROTOCOL_ADAPTER?: string;
   ACTION_EXECUTED_TOPIC?: string;

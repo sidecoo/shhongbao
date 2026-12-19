@@ -141,7 +141,7 @@ async function rpcCall<T>(
   try {
     const res = await fetchFn(rpcUrl, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "user-agent": "shhongbao-worker/2.0" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       signal: ac.signal,
     });

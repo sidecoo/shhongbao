@@ -55,6 +55,8 @@ describe("apps/web: telemetry, visibility.json, evidence.json, CSP & DOM hygiene
     expect(html).toContain("Content-Security-Policy");
     expect(html).toContain("default-src 'self'");
     expect(html).toContain("https://shhongbao.sidecoo.com");
+    expect(html).toContain("https://pay.v2.prod.heliax.app");
+    expect(html).toContain("https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev");
     expect(html).not.toContain("shhongbao-worker.pages.dev");
     expect(html).not.toContain("shhongbao.pages.dev");
     expect(html).not.toMatch(/connect-src[^;]*\bhttps:\s*;/i);
@@ -66,10 +68,11 @@ describe("apps/web: telemetry, visibility.json, evidence.json, CSP & DOM hygiene
     expect(headers).toContain("X-Content-Type-Options: nosniff");
     expect(headers).toContain("Referrer-Policy: no-referrer");
     expect(headers).toContain("https://shhongbao.sidecoo.com");
+    expect(headers).toContain("https://pay.v2.prod.heliax.app");
     expect(headers).not.toMatch(/connect-src[^;]*\bhttps:\s*;/i);
 
     const mainSrc = readFileSync(resolve(__dirname, "../src/main.ts"), "utf8");
-    expect(mainSrc).toContain("https://github.com/boowenchen/shhongbao");
+    expect(mainSrc).toContain("https://github.com/sidecoo/shhongbao");
   });
 
   it("SHB-M02: send.ts and claim.ts never embed raw bearer seeds in data-seed/data-url attributes or default plaintext inputs", () => {

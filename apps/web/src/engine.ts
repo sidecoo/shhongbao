@@ -272,9 +272,9 @@ function ownerValueRefB64(k: UserKeyring): string {
 export class ShhongbaoEngine {
   config: BackendConfig = {
     mode: "simulated",
-    backendUrl: "https://pay.prod.heliax.app",
-    indexerUrl: "https://galileo.prod.heliax.app",
-    workerUrl: "https://shhongbao.sidecoo.com",
+    backendUrl: "https://pay.v2.prod.heliax.app",
+    indexerUrl: "https://galileo.v2.prod.heliax.app",
+    workerUrl: "https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev",
     requiredConfirmations: DEFAULT_BSC_CONFIRMATIONS,
   };
 

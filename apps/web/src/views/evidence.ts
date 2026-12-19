@@ -18,43 +18,51 @@ function renderDiffHtml(diff: string): string {
     .join("\n");
 }
 
-function renderEvidenceRef(kind: string, ref: string, chain?: string): string {
+function renderEvidenceRef(kind: string, ref: string, chain?: string, what?: string): string {
   if (/^https?:\/\//.test(ref)) {
     return `<a href="${esc(ref)}" target="_blank" rel="noopener noreferrer" class="mono">${esc(ref)}</a>`;
   }
   if (kind === "tx" && chain === "bsc" && /^0x[0-9a-fA-F]{64}$/.test(ref)) {
-    return `<a href="https://bscscan.com/tx/${esc(ref)}" target="_blank" rel="noopener noreferrer" class="mono">${esc(ref.slice(0, 14))}…${esc(ref.slice(-10))}</a>`;
+    const short = `${ref.slice(0, 14)}…${ref.slice(-10)}`;
+    const isAnoma = Boolean(what && /AnomaPay/i.test(what));
+    const bscLink = `<a href="https://bscscan.com/tx/${esc(ref)}" target="_blank" rel="noopener noreferrer" class="mono">${esc(short)} (BscScan ↗)</a>`;
+    if (!isAnoma) return bscLink;
+    const gnomaLink = `<a href="https://exploreanoma.com/tx/${esc(ref)}" target="_blank" rel="noopener noreferrer" class="mono">Gnoma ↗</a>`;
+    return `${bscLink} · ${gnomaLink}`;
   }
   return `<code class="mono">${esc(ref)}</code>`;
 }
 
 export function renderEvidenceView(container: HTMLElement): void {
+  const liveBscTxCount = EVIDENCE_ENTRIES.filter(
+    e => e.kind === "tx" && e.chain === "bsc" && /AnomaPay/i.test(e.what),
+  ).length;
   container.innerHTML = `
     <header class="page-header">
       <div>
-        <p class="eyebrow">Verification &amp; Upstream Engineering · Source: <code>evidence.json</code></p>
-        <h1 id="page-heading" tabindex="-1">Evidence, Mutation Score &amp; SDK Contributions</h1>
+        <p class="eyebrow">Verification &amp; Live BSC Proofs · Source: <code>evidence.json</code></p>
+        <h1 id="page-heading" tabindex="-1">Live BSC Mainnet Proofs, Mutation Score &amp; SDK Contributions</h1>
         <p class="page-lead">
-          Every claim in Shhongbao is backed by reproducible local tests, Stryker mutation killing, empirical BSC mainnet reads, and an upstream issue + verified Node.js WASM patch for <code>@anomaorg/anoma-app-sdk</code> 2.0.1.
+          Every claim in Shhongbao v2 is backed by <strong>${liveBscTxCount} real BSC Mainnet AnomaPay v2 settlements</strong> (zero-credential Permit2 Wrap, Shielded Split, Zero-Gas Unwrap Claim, $0-Fee Shielded Claim, Recipient Re-Spend, and Zero-Gas Sender Reclaim), 279 automated tests, Stryker mutation killing, and upstream issue <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">#88</a> for <code>@anomaorg/anoma-app-sdk</code> 2.0.1.
         </p>
       </div>
     </header>
 
     <div class="stat-strip">
       <div class="stat-card">
+        <div class="stat-label">Live BSC Mainnet Txs</div>
+        <div class="stat-value vermilion num">${liveBscTxCount}</div>
+        <div class="stat-note">Permit2 Wrap · Split · Claim · Reclaim</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">Automated Suite</div>
-        <div class="stat-value num">250</div>
+        <div class="stat-value num">279</div>
         <div class="stat-note">Core · API · Mock · E2E · Worker · Web</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Stryker Mutation Score</div>
-        <div class="stat-value vermilion num">97.87%</div>
+        <div class="stat-value num" style="color:var(--emerald);">97.87%</div>
         <div class="stat-note">551/563 killed · 0 verdict survivors</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">Upstream SDK Issue</div>
-        <div class="stat-value num">#88</div>
-        <div class="stat-note"><code>anoma/anoma-app-sdk</code> + Node patch</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Third-Party CDNs</div>
@@ -146,7 +154,7 @@ export function renderEvidenceView(container: HTMLElement): void {
                   }">${esc(entry.kind.toUpperCase())}${entry.chain ? ` · ${esc(entry.chain)}` : ""}</span>
                 </th>
                 <td data-label="Description">${esc(entry.what)}</td>
-                <td data-label="Reference">${renderEvidenceRef(entry.kind, entry.ref, entry.chain)}</td>
+                <td data-label="Reference">${renderEvidenceRef(entry.kind, entry.ref, entry.chain, entry.what)}</td>
                 <td data-label="Recorded" class="mono" style="white-space:nowrap;">${esc(entry.at.slice(0, 16).replace("T", " "))}Z</td>
               </tr>`,
             ).join("")}
