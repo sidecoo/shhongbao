@@ -52,7 +52,7 @@ export class HttpClient {
   private async request<T>(method: string, path: string, body: unknown, o: RequestOptions): Promise<T> {
     const mergedHeaders = { ...(body === undefined ? {} : { "content-type": "application/json" }), ...this.headers, ...(o.headers ?? {}) };
     const headerSecrets = Object.entries(mergedHeaders)
-      .filter(([k]) => /^(authorization|x-api-key|x-auth-token|cookie)$/i.test(k))
+      .filter(([k]) => /^(authorization|x-api-key|x-auth-token|x-discovery-key|cookie)$/i.test(k))
       .map(([, v]) => v)
       .filter(v => v.length >= 8);
     const secrets = [...(o.secrets ?? []), ...headerSecrets];

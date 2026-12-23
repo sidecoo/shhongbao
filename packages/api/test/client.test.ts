@@ -114,9 +114,23 @@ describe("TransferBackendClient", () => {
 });
 
 describe("IndexerClient", () => {
-  it("paths and bodies", async () => {
-    const { f, seen } = recorder(() => ok({}));
+  it("v2 default (PR #90): sends GET /tags with x-discovery-key header instead of URL path", async () => {
+    const { f, seen } = recorder(() => ok({ resources: [] }));
     const c = new IndexerClient({ baseUrl: "http://i", fetch: f });
+    await c.addKeys({ public_key: "02aa", secret_key: "bb".repeat(32) });
+    await c.resources("cc".repeat(32));
+    await c.nullifyingTransactions(["n1", "n2"]);
+    expect(seen.map(s => `${s.init.method} ${s.url.replace("http://i", "")}`)).toEqual([
+      "POST /add_key", "GET /tags", "POST /nullifying-transactions",
+    ]);
+    expect((seen[1]?.init.headers as Record<string, string>)["x-discovery-key"]).toBe("cc".repeat(32));
+    expect(seen[1]?.url).not.toContain("cc".repeat(32));
+    expect(JSON.parse(seen[2]?.init.body as string)).toEqual({ nullifiers: ["n1", "n2"] });
+  });
+
+  it("v1 backward compatibility: supports legacy GET /tags/:key path mode when apiVersion='v1'", async () => {
+    const { f, seen } = recorder(() => ok({}));
+    const c = new IndexerClient({ baseUrl: "http://i", fetch: f, apiVersion: "v1" });
     await c.addKeys({ public_key: "02aa", secret_key: "bb".repeat(32) });
     await c.resources("cc".repeat(32));
     await c.nullifyingTransactions(["n1", "n2"]);

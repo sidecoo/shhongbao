@@ -78,4 +78,19 @@ export const zhTW: Messages = {
   liveClaimActionBtn: "領取第 #{index} 份（{amount} {token}）",
   liveReclaimHeading: "發送人免 Gas 回收未領份額（匯入主網復原包 JSON）",
   liveReclaimBtn: "回收未領份額回 BSC 地址",
+
+  // v3 升級：即時 k-匿名集雷達、離線分享圖卡與 Galileo v2 雙模收件匣
+  liveRadarTitle: "BSC Forwarder 即時 k-匿名集雷達",
+  liveRadarApplyCrowded: "一鍵套用最擁擠標準桶（{bucket} {token} · k={k}）",
+  liveRadarRefresh: "重新整理雷達",
+  liveCardHeading: "零追蹤離線紅包分享圖卡（SVG / PNG）",
+  liveCardNote: "100% 於瀏覽器離線產生（零外部請求、零 Telegram Bot 帳號紀錄、預設不含明文金額與連結金鑰）。",
+  liveCardDownloadSvg: "下載離線 SVG 圖卡",
+  liveCardDownloadPng: "匯出離線 PNG 圖卡（Canvas）",
+  liveInboxTitle: "雙模收件匣隱私對比（預設零外洩 Worker 快照 vs. Opt-in Galileo v2 · PR #90）",
+  liveInboxWorkerTitle: "預設模式：零外洩 Worker 全量快照",
+  liveInboxGalileoTitle: "選用模式：官方 Galileo v2 索引器（PR #90）",
+  liveInboxConsent: "我了解首次掃描會透過 POST /add_key 將 discovery 私鑰永久登記於 Galileo v2，使其可持續關聯日後收到的加密票據以及我的 IP 與查詢時間（但仍無法讀取金額或動用資金）。",
+  liveInboxScanBtn: "掃描 Galileo v2 收件匣餘額",
+  liveDelayBtn: "建議隨機領取延遲（5–30 分鐘）",
 };

@@ -28,8 +28,11 @@ import {
 } from "@anomaorg/anoma-app-sdk";
 import {
   ALLOWED_CIPHERTEXT_SIZES,
+  ANONYMITY_CACHE_CONTROL,
   DEFAULT_ACTION_EXECUTED_TOPIC,
+  DEFAULT_FORWARDER,
   DEFAULT_MANIFEST_TTL_SECONDS,
+  ERC20_TRANSFER_TOPIC,
   HEADER_SIZE_TIER,
   HEADER_UPLOAD_GATE,
   HEADER_UPLOAD_PUBKEY,
@@ -596,5 +599,125 @@ describe("end-to-end integration with @anomapay/core: Worker stays blind to amou
     const opened = openManifest(fetchedBlob, manifestKey(S));
     expect(opened.body.message).toBe(secretGreeting);
     expect(opened.body.amounts).toEqual(["3000", "4000"]);
+  });
+});
+
+describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", () => {
+  const padUint = (n: bigint): string => `0x${n.toString(16).padStart(64, "0")}`;
+  const USER_A = "0x1111111111111111111111111111111111111111";
+  const USER_B = "0x2222222222222222222222222222222222222222";
+  const padAddr = (a: string): string => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
+
+  it("aggregates live Forwarder wrap/unwrap amounts into standard buckets, caches 60s, and strips all user addresses", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    let getLogsCalls = 0;
+
+    const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
+      if (body.method === "eth_blockNumber") {
+        const block = url.includes("primary") ? "0x2710" : "0x270f"; // 10000 vs 9999
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        getLogsCalls++;
+        const filter = body.params[0] as { topics: (string | null)[] };
+        const isWrap = filter.topics[2] !== null;
+        const logs = isWrap
+          ? [
+              // 3 wraps of 5.00 USDT (including one with +0.05 uniform buffer), 1 unique wrap of 3.33 USDT
+              { topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(5n * 10n ** 18n), transactionHash: "0x" + "aa".repeat(32) },
+              { topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_B), padAddr(DEFAULT_FORWARDER)], data: padUint(5n * 10n ** 18n + 50_000_000_000_000_000n), transactionHash: "0x" + "bb".repeat(32) },
+              { topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(1n * 10n ** 18n), transactionHash: "0x" + "cc".repeat(32) },
+              { topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_B), padAddr(DEFAULT_FORWARDER)], data: padUint(3_330_000_000_000_000_000n), transactionHash: "0x" + "dd".repeat(32) },
+            ]
+          : [
+              // 2 unwraps of 5.00 USDT
+              { topics: [ERC20_TRANSFER_TOPIC, padAddr(DEFAULT_FORWARDER), padAddr(USER_B)], data: padUint(5n * 10n ** 18n), transactionHash: "0x" + "ee".repeat(32) },
+              { topics: [ERC20_TRANSFER_TOPIC, padAddr(DEFAULT_FORWARDER), padAddr(USER_A)], data: padUint(5n * 10n ** 18n), transactionHash: "0x" + "ff".repeat(32) },
+            ];
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: logs }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    let clock = 1_800_001_000;
+    const app = createWorkerApp({ fetchFn: mockFetch, now: () => clock });
+
+    // Query with a decoy ?address= parameter — MUST be ignored and never echoed
+    const res1 = await app.fetch(new Request(`https://worker.invalid/anonymity-stats?address=${USER_A}`), env);
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get("cache-control")).toBe(ANONYMITY_CACHE_CONTROL);
+    expect(res1.headers.get("x-shhongbao-address-free")).toBe("true");
+    expect(res1.headers.get("x-shhongbao-source")).toBe("live-rpc");
+
+    const text1 = await res1.text();
+    // Privacy invariant: zero user addresses or tx hashes in response or KV dump!
+    expect(text1.toLowerCase()).not.toContain(USER_A.toLowerCase());
+    expect(text1.toLowerCase()).not.toContain(USER_B.toLowerCase());
+    expect(text1.toLowerCase()).not.toContain("aa".repeat(32));
+    expect(JSON.stringify(kv.rawDump()).toLowerCase()).not.toContain(USER_A.toLowerCase());
+
+    const body1 = JSON.parse(text1) as {
+      source: string;
+      degraded: boolean;
+      addressFree: boolean;
+      totalWraps: number;
+      totalUnwraps: number;
+      nonStandardEvents: number;
+      mostCrowdedBucket: string;
+      mostCrowdedK: number;
+      buckets: { bucket: string; wrapCount: number; unwrapCount: number; k: number }[];
+    };
+    expect(body1.source).toBe("live-rpc");
+    expect(body1.degraded).toBe(false);
+    expect(body1.addressFree).toBe(true);
+    expect(body1.totalWraps).toBe(4);
+    expect(body1.totalUnwraps).toBe(2);
+    expect(body1.nonStandardEvents).toBe(1);
+    expect(body1.mostCrowdedBucket).toBe("5.00");
+    expect(body1.mostCrowdedK).toBe(4);
+    expect(getLogsCalls).toBe(2);
+
+    // Within 60s cache window -> zero extra RPC calls
+    clock += 30;
+    const res2 = await app.fetch(new Request("https://worker.invalid/anonymity-stats"), env);
+    expect(res2.status).toBe(200);
+    expect(getLogsCalls).toBe(2);
+  });
+
+  it("H3 regression: fails closed with zero fabricated counts on dual-RPC divergence without throwing", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    const divergedFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
+      if (body.method === "eth_blockNumber") {
+        // 500 blocks apart -> must fail closed
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: url.includes("primary") ? "0x2710" : "0x251c" }), { status: 200 });
+      }
+      throw new Error("eth_getLogs must not be called on diverged RPC tips");
+    };
+
+    const app = createWorkerApp({ fetchFn: divergedFetch, now: () => 1_800_002_000 });
+    const res = await app.fetch(new Request("https://worker.invalid/anonymity-stats"), env);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      source: string;
+      degraded: boolean;
+      addressFree: boolean;
+      totalEvents: number;
+      mostCrowdedBucket: string | null;
+      mostCrowdedK: number;
+      buckets: { k: number }[];
+    };
+    expect(json.source).toBe("unavailable");
+    expect(json.degraded).toBe(true);
+    expect(json.addressFree).toBe(true);
+    expect(json.totalEvents).toBe(0);
+    expect(json.mostCrowdedBucket).toBeNull();
+    expect(json.mostCrowdedK).toBe(0);
+    expect(json.buckets.every(b => b.k === 0)).toBe(true);
   });
 });

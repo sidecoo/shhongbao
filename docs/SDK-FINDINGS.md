@@ -2,9 +2,22 @@
 
 Empirical engineering notes from building Shhongbao against `@anomaorg/anoma-app-sdk@2.0.1` and reading BSC mainnet contracts (checked 2026-12-18).
 
-Upstream issue filed: **https://github.com/anoma/anoma-app-sdk/issues/88**
+Upstream issue filed: **https://github.com/anoma/anoma-app-sdk/issues/88**  
+Heliax official follow-up PR prompted by our `#88` (2026-12-22): **https://github.com/anoma/anoma-app-sdk/pull/90** (`docs: balance example on sdk v2` by `euharrison`)
 
 Labels: **[ran]** executed locally; **[src]** verified in source; **[chain]** read from BSC mainnet; **[docs]** official documentation.
+
+---
+
+## 0. Upstream Impact Update (2026-12-22): Issue `#88` → Heliax `PR #90` **[src]**
+
+On `2026-12-22T16:04:52Z`, Heliax engineer Harrison Mendonça (`euharrison`) replied directly to our Issue `#88`:
+> *"Please, check the fixed example on https://github.com/anoma/anoma-app-sdk/pull/90"*
+
+`PR #90` confirmed the live production v2 endpoints and wire contracts:
+- **Backend (`https://pay.v2.prod.heliax.app`):** `/configuration/all`, `/transactions/:network/estimate-fee`, `/transactions/:network`, `/transactions/:requestId` (100% matching Shhongbao's `ApiPathsV2`).
+- **Galileo v2 Indexer (`https://galileo.v2.prod.heliax.app`):** `GET /tags` moved the discovery private key from URL path to the **`x-discovery-key` HTTP header**, returning **`401`** (not `404`) for unregistered keys, followed by `POST /add_key` (`{ public_key, secret_key }`) and retry.
+- **PR #90 developer pitfalls explicitly guarded in Shhongbao v3:** (1) filtering indexer & resolver resources strictly to `chainId === 56`, (2) converging `estimate-fee` across multiple rounds, (3) enforcing 18-decimal precision for BSC USDT/USDC, and (4) keeping Galileo v2 strictly opt-in so default Claim Desk usage leaks zero discovery keys.
 
 ---
 

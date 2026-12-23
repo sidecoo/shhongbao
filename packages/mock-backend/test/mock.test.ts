@@ -173,12 +173,15 @@ describe("fault injection", () => {
 });
 
 describe("indexer", () => {
-  it("add_key, tags, nullifying-transactions", async () => {
+  it("add_key, tags (v2 header + 401 auto-register + v1 legacy 404), nullifying-transactions", async () => {
     const { mock, t, ix, create, sender } = await world();
     const priv = bytesToHex(sender.discoveryKeyPair.privateKey);
-    await expect(ix.resources(priv)).rejects.toMatchObject({ status: 404 }); // key not registered yet
-    await ix.addKeys({ public_key: bytesToHex(sender.discoveryKeyPair.publicKey), secret_key: priv });
-    expect((await ix.resources(priv)).resources[0]?.resources).toHaveLength(1); // the seeded deposit
+    const pub = bytesToHex(sender.discoveryKeyPair.publicKey);
+    await expect(ix.resources(priv)).rejects.toMatchObject({ status: 401 }); // v2 PR #90: unregistered key -> 401
+    const ixV1 = new IndexerClient({ baseUrl: "http://i.invalid", fetch: mock.fetch, timeoutMs: 300, apiVersion: "v1" });
+    await expect(ixV1.resources(priv)).rejects.toMatchObject({ status: 404 }); // v1 legacy backward-compat -> 404
+    const autoRes = await ix.ensureAndFetchResources({ public_key: pub, secret_key: priv });
+    expect(autoRes.resources[0]?.resources).toHaveLength(1); // auto-registered on 401 -> retried -> seeded deposit
     const c = create([E18, 2n * E18]);
     const { requestId } = await t.transfer("bsc", c.params);
     mock.finish(requestId);

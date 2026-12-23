@@ -276,6 +276,7 @@ export const MUTATION_ROWS = [
 ] as const;
 
 export const UPSTREAM_ISSUE_URL = "https://github.com/anoma/anoma-app-sdk/issues/88";
+export const UPSTREAM_PR90_URL = "https://github.com/anoma/anoma-app-sdk/pull/90";
 
 export const NODE_WASM_PATCH_DIFF = `diff --git a/arm-bindings/bundled/index.ts b/arm-bindings/bundled/index.ts
 index 7da6618..30b2ba8 100644

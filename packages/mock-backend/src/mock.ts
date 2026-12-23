@@ -261,10 +261,10 @@ export class MockBackend {
     const route = this.routeOf(method, path);
     const fault = route ? this.takeFault(route) : undefined;
     const json = (status: number, v: unknown): Response =>
-      new Response(JSON.stringify(v), { status, statusText: status === 200 ? "OK" : status === 404 ? "Not Found" : status === 422 ? "Unprocessable Entity" : "Error", headers: { "content-type": "application/json" } });
+      new Response(JSON.stringify(v), { status, statusText: status === 200 ? "OK" : status === 401 ? "Unauthorized" : status === 404 ? "Not Found" : status === 422 ? "Unprocessable Entity" : "Error", headers: { "content-type": "application/json" } });
     try {
       if (fault === "serverError") return json(500, { error: "simulated server error" });
-      const out = this.dispatch(method, path, body);
+      const out = this.dispatch(method, path, body, init.headers);
       if (fault === "loseResponse") throw new TypeError("fetch failed (simulated connection reset)");
       if (fault === "timeout") await new Promise<void>((_, rej) => {
         const sig = init.signal;
@@ -282,11 +282,25 @@ export class MockBackend {
     if (method === "POST" && /^\/api\/v1\/transactions\/[^/]+\/estimate-fee$/.test(path)) return "estimateFee";
     if (method === "POST" && /^\/api\/v1\/transactions\/[^/]+$/.test(path)) return "transfer";
     if (method === "GET" && /^\/api\/v1\/transactions\/[^/]+$/.test(path)) return "result";
-    if (path === "/add_key" || path.startsWith("/tags/") || path === "/nullifying-transactions") return "indexer";
+    if (path === "/add_key" || path === "/tags" || path.startsWith("/tags/") || path === "/nullifying-transactions") return "indexer";
     return undefined;
   }
 
-  private dispatch(method: string, path: string, body: unknown): unknown {
+  private headerValue(headers: HeadersInit | undefined, name: string): string | undefined {
+    if (!headers) return undefined;
+    const lower = name.toLowerCase();
+    if (headers instanceof Headers) return headers.get(name) ?? undefined;
+    if (Array.isArray(headers)) {
+      const hit = headers.find(([k]) => k.toLowerCase() === lower);
+      return hit?.[1];
+    }
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === lower) return v;
+    }
+    return undefined;
+  }
+
+  private dispatch(method: string, path: string, body: unknown, headers?: HeadersInit): unknown {
     if (method === "GET" && path === "/api/v1/configuration/all") return { configurations: [this.configuration()] };
     if (method === "POST" && /^\/api\/v1\/transactions\/[^/]+\/estimate-fee$/.test(path)) return this.estimateFee(body);
     if (method === "POST" && /^\/api\/v1\/transactions\/[^/]+$/.test(path)) return this.accept(body);
@@ -294,7 +308,12 @@ export class MockBackend {
     if (method === "GET" && m) return this.result(decodeURIComponent(m[1] as string));
     if (method === "GET" && path === "/health") return { status: "ok", version: "mock", indexed_contracts: [{ chain_id: this.chainId, contract_address: this.contractAddress, last_block: this.block }] };
     if (method === "POST" && path === "/add_key") return this.addKey(body);
-    if (method === "GET" && path.startsWith("/tags/")) return this.tags(decodeURIComponent(path.slice("/tags/".length)));
+    if (method === "GET" && path === "/tags") {
+      const secret = this.headerValue(headers, "x-discovery-key");
+      if (!secret) throw new HttpFail(401, { error: "missing x-discovery-key header" });
+      return this.tags(secret, 401);
+    }
+    if (method === "GET" && path.startsWith("/tags/")) return this.tags(decodeURIComponent(path.slice("/tags/".length)), 404);
     if (method === "POST" && path === "/nullifying-transactions") return this.nullifying(body);
     throw new HttpFail(404, { error: "no such route" });
   }
@@ -338,10 +357,10 @@ export class MockBackend {
     return { status: "ok" };
   }
 
-  private tags(secret: string): unknown {
+  private tags(secret: string, missingStatus = 404): unknown {
     const pub = this.keys.get(keyId(secret));
     // The error echoes the key on purpose: clients must mask it.
-    if (pub === undefined) throw new HttpFail(404, { error: `key ${secret} is not registered` });
+    if (pub === undefined) throw new HttpFail(missingStatus, { error: `key ${secret} is not registered` });
     const mine = this.stored.filter(s => s.discoveryKey === pub);
     return { resources: [{ chain: this.chainId, contract: this.contractAddress.toUpperCase().replace(/^0X/, ""), resources: mine.map(s => ({ resource_payload: { blob: s.blob, id: s.id }, transaction_hash: s.txHash.toUpperCase() })) }] };
   }

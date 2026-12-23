@@ -1,6 +1,6 @@
-# Shhongbao — Threat Model v0.3
+# Shhongbao — Threat Model v0.4
 
-Private red packets on AnomaPay (BNB Smart Chain Mainnet, chainId 56). One sender, many claimers; share amounts and who-claimed-what stay inside AnomaPay's shielded pool. Every statement below matches the shipped v2 code and 6 verified BSC Mainnet settlements in `evidence.json`. Design: `docs/DESIGN.md`. Visibility data: `visibility.json`.
+Private red packets on AnomaPay (BNB Smart Chain Mainnet, chainId 56). One sender, many claimers; share amounts and who-claimed-what stay inside AnomaPay's shielded pool. Every statement below matches the shipped v3 code and 6 verified BSC Mainnet settlements in `evidence.json`. Design: `docs/DESIGN.md`. Visibility data: `visibility.json`.
 
 Two link types:
 - **Personal / Dedicated link** — one link per recipient, one share per link (`1→1` Permit2 Wrap at `$0.00` fee in Live mode).
@@ -32,7 +32,10 @@ Actors: **Public** (anyone reading BSC), **Link holder** (anyone with the link �
 | AnomaPay prover (`pay.v2.prod.heliax.app`) | For spent resources: resource plaintext, owner **nullifier key**, authority & encryption public keys, authorization signature; for created resources: receiver discovery, encryption, and authority public keys | Any authority private key, so it **cannot forge spends or steal funds** |
 | sidecoo Worker (`shhongbao-worker`) | Full-snapshot `GET /nullifiers` HTTP request & IP (in Live mode: zero manifest bytes) | `S`, passphrase, share amounts, greeting, or which specific share a claimer checks |
 | Chat platform | URL string (`#v2.` exposes `S`; `#v2p.` exposes only scrypt-encrypted ciphertext) | Passphrase in `#v2p.` mode |
-| Browser | Everything for that user | — |
+| `shhongbao-worker` (`GET /anonymity-stats`) | Public `anomapay-erc20-forwarder` ERC-20 `Transfer` amounts only (aggregated into standard buckets via dual-RPC tip-height agreement + primary `eth_getLogs`, cached 60s, fail-closed `unavailable` with zero fabricated counts) | Zero user EVM addresses, zero tx hashes, zero query parameters |
+| Galileo v2 Indexer (`galileo.v2.prod.heliax.app`, **Opt-In only**, `PR #90`) | `x-discovery-key` header and **permanent** `{ public_key, secret_key }` registration via `POST /add_key` on first `401` (plus IP & query timestamps) ONLY if the recipient explicitly opts in to scan historical shielded balance | Encryption private key, nullifier private key, authority private key, plaintext amounts; **cannot decrypt amounts or spend funds** |
+| `@shhongbao/mcp` (Local Zero-Key Agent Server) | Budget parameters, public Pay Addresses, address-free histograms, redacted `v2` manifests, public `ActionExecuted` ABI receipts | Strictly enforces schema allowlists (`additionalProperties: false`) and refuses camelCase/snake_case secret fields, unallowlisted 64-hex keys, raw `seedHex`, mnemonics, passphrases, or live bearer `#v2.` fragments (fail-closed, zero echo) |
+| Browser | Everything for that user (including 100% offline SVG/Canvas PNG share card generation with random decorative seal nonce, zero on-chain correlation, and zero external requests) | — |
 
 ## 2. Leakage surfaces (BNB privacy whitepaper categories)
 
@@ -70,6 +73,18 @@ Measured on BSC mainnet, 2026-11-20 → 12-03 (Taipei), from public red-packet c
 - `shhongbao-worker` currently runs stateless in-isolate full-snapshot sync (1,000-block rolling window per sync on `56.rpc.thirdweb.com`, dual-RPC verified against `bsc-dataseed.bnbchain.org`); adding persistent KV / Durable Objects extends historical nullifier retention across cold restarts.
 - **Remaining Planned / Next-Milestone items:** opt-in signed claim notes, full dual-RPC `eth_getLogs` log-body cross-check (currently dual-RPC tip-height agreement + primary `eth_getLogs`), and persistent Durable Objects storage for historical nullifier snapshots.
 
-## 6. Evidence
+## 6. Verifier Architecture, Post-Quantum Boundaries & Academic References
 
-[`evidence.json`](evidence.json) records all **6 verified BSC Mainnet AnomaPay v2 transactions** (`0x6d7ffe…`, `0x9a0c83…`, `0x5246b1…`, `0xfd9af1…`, `0xd617c0…`, `0x93a339…`), live `estimate-fee` scaling measurements (`1→1` through `1→32`), deployed `shhongbao-worker` endpoint, 279/279 automated tests across 6 workspaces, `@anomapay/core` Stryker mutation score, upstream SDK issue `#88`, and BSC public red-packet empirical telemetry.
+### 6.1 AnomaPay RISC Zero STARK-to-Groth16 Architecture (Honest Scope)
+- **Off-Chain STARK Execution + Routed On-Chain Groth16/BN254 Wrapper:** Verified directly against `@anomaorg/arm-bindings` (`Groth16ReceiptVerifierParameters`) and `ProtocolAdapter v2.0.2`: ARM transitions execute off-chain in RISC Zero's hash-based STARK zkVM and currently settle on BSC as a compressed Groth16 (BN254) receipt verified through `RISC_ZERO_VERIFIER_SELECTOR`.
+- **Honest Quantum & Classical Boundaries:** Today's BSC on-chain Groth16/BN254 wrapper (pairings + trusted setup), external `Permit2` signatures (`secp256k1`), and note ECDH encryption remain classical. Symmetric AES-256-GCM `#v2p.` envelopes retain 128-bit PQ symmetric security. The key architectural advantage over immutable single-circuit BN254 pools is modular verifier rotation via `RISC_ZERO_VERIFIER_SELECTOR` and `riscZeroVerifierPaused()` without rewriting ARM logic — and Shhongbao checks `paused()` / `riscZeroVerifierPaused()` live on BSC before Permit2 signing.
+
+### 6.2 Academic Literature Grounding
+1. **Y. Khalniyazova & C. Goes (Heliax AG)**, *Anoma Resource Machine Specification*, Zenodo DOI `10.5281/zenodo.10689620` (`specs.anoma.net`) — formal basis for ARM resource tuples, zero-custom-contract splits, and `{4, 8, 16, 32}` padding.
+2. **M. Harrigan, L. Shi & J. Illum (2018)**, *Airdrops and Privacy: A Case Study in Cross-Blockchain Analysis* (`arXiv:1809.05360`) — multi-participation clustering in public airdrops/red packets.
+3. **F. Victor (FC 2020)**, *Address Clustering Heuristics for Ethereum* — deposit-funder and consolidation clustering explaining our 49.4% shared-funder BSC measurement.
+4. **J. Quesnelle (2017)**, *On the Linkability of Zcash Transactions* (`arXiv:1712.01210`) & **G. Kappos et al. (USENIX Security 2018)** — round-trip value matching and tight wrap/unwrap timing attacks motivating our live Forwarder `k`-anonymity radar (`GET /anonymity-stats`), 0.01 quantization, and `$0`-fee Pay Address default.
+
+## 7. Evidence
+
+[`evidence.json`](evidence.json) records all **6 verified BSC Mainnet AnomaPay v2 transactions** (`0x6d7ffe…`, `0x9a0c83…`, `0x5246b1…`, `0xfd9af1…`, `0xd617c0…`, `0x93a339…`), live `estimate-fee` scaling measurements (`1→1` through `1→32`), deployed `shhongbao-worker` endpoint (`GET /nullifiers` + address-free `GET /anonymity-stats`), **299/299 automated tests across 7 workspaces** (including `@shhongbao/mcp`), `@anomapay/core` Stryker mutation score, upstream SDK issue `#88` → Heliax official `PR #90`, and BSC public red-packet empirical telemetry.

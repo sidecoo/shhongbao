@@ -9,6 +9,7 @@ export interface WorkerEnv {
   SHHONGBAO_KV?: KVStore;
   CHAIN_ID?: string;
   PROTOCOL_ADAPTER?: string;
+  FORWARDER_ADDRESS?: string;
   ACTION_EXECUTED_TOPIC?: string;
   PRIMARY_RPC_URL?: string;
   SECONDARY_RPC_URL?: string;
@@ -62,6 +63,35 @@ export interface SyncReport {
   secondaryRpcVerified: boolean;
   secondaryRpcBlock: number | null;
   divergenceBlocks: number | null;
+}
+
+export interface AnonymityBucketCount {
+  bucket: string;
+  amountWei: string;
+  wrapCount: number;
+  unwrapCount: number;
+  k: number;
+}
+
+export interface AnonymityStatsSnapshot {
+  v: 1;
+  chainId: number;
+  forwarder: string;
+  windowBlocks: number;
+  fromBlock: number;
+  toBlock: number;
+  updatedAt: number;
+  source: "live-rpc" | "unavailable";
+  degraded: boolean;
+  addressFree: true;
+  totalEvents: number;
+  totalWraps: number;
+  totalUnwraps: number;
+  nonStandardEvents: number;
+  mostCrowdedBucket: string | null;
+  mostCrowdedK: number;
+  buckets: AnonymityBucketCount[];
+  note: string;
 }
 
 export type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

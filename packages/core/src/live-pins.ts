@@ -7,6 +7,13 @@ export const PERMIT2_ADDRESS = "0x000000000022D473030F116dDEE9F6B43aC78BA3" as c
 /** Live AnomaPay v2 backend (no credentials required; verified on BSC mainnet 2026-12-19). */
 export const LIVE_BSC_BACKEND_URL = "https://pay.v2.prod.heliax.app" as const;
 
+/** Live Galileo v2 official indexer (no credentials required; aligned with anoma/anoma-app-sdk#90). */
+export const LIVE_GALILEO_INDEXER_URL = "https://galileo.v2.prod.heliax.app" as const;
+
+/** Standard ERC-20 Transfer(address indexed from, address indexed to, uint256 value) topic0. */
+export const ERC20_TRANSFER_TOPIC =
+  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as const;
+
 export interface LiveTokenPin {
   symbol: "USDT" | "USDC";
   name: string;

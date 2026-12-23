@@ -1,15 +1,21 @@
 import {
+  NullifierKey,
   TransferLogic,
+  attachNullifiers,
   createUserKeyringFromIkm,
+  deserializeResourcesPayload,
   encodePayAddress,
   extractUserPublicKeys,
   initSdk,
+  pickNonEphemeralResources,
+  type EncryptedResource,
   type UserKeyring,
 } from "@anomaorg/anoma-app-sdk";
 import {
   LIVE_BSC_BACKEND_URL,
   LIVE_BSC_PINS,
   LIVE_DECIMALS,
+  LIVE_GALILEO_INDEXER_URL,
   LIVE_MAX_SHARES,
   LIVE_MIN_SHARE_UNITS,
   LIVE_PERMIT_TTL_SECONDS,
@@ -19,6 +25,7 @@ import {
   MAX_LIVE_UNWRAP_FEE_UNITS,
   UNIFORM_LIVE_SPLIT_BUFFER_UNITS,
   buildClaimToEvmParameters,
+  buildFallbackAnonymitySnapshot,
   buildLiveShieldedClaimParameters,
   buildLiveSplitParameters,
   buildPermit2TypedData,
@@ -28,6 +35,7 @@ import {
   draftLiveWrap,
   encodeCompactFragment,
   encodePermit2Data,
+  formatPayFingerprint,
   formatUnits,
   fromHexStr,
   inspectPayAddress,
@@ -42,13 +50,14 @@ import {
   splitQuantizedAmounts,
   toHexStr,
   verifyLiveConfig,
+  type AnonymityStatsSnapshot,
   type DecodedCompactPacket,
   type LiveTokenPin,
   type ShareResource,
   type SplitMode,
   type VerifiedLiveConfig,
 } from "@anomapay/core";
-import { TransferBackendClient } from "@anomapay/api";
+import { IndexerClient, TransferBackendClient } from "@anomapay/api";
 import {
   approveExactPermit2,
   assertAdapterHealthy,
@@ -655,6 +664,186 @@ export async function abortLivePendingRootToWallet(
   }
   clearLiveLock();
   return { txHash: outcome.txHash, netAmount: built.netAmount, feeAmount };
+}
+
+/**
+ * Fetches address-free Forwarder k-anonymity histogram from our self-hosted Worker (`GET /anonymity-stats`).
+ * Fails closed to the built-in BSC Forwarder baseline snapshot if Worker is unreachable.
+ */
+export async function fetchWorkerAnonymityStats(
+  workerUrl: string = DEFAULT_LIVE_WORKER_URL,
+  fetchFn: typeof fetch = fetch,
+): Promise<AnonymityStatsSnapshot> {
+  try {
+    const clean = workerUrl.replace(/\/+$/, "");
+    const res = await fetchFn(`${clean}/anonymity-stats`, { headers: { accept: "application/json" } });
+    if (!res.ok) return buildFallbackAnonymitySnapshot();
+    const data = (await res.json()) as Partial<AnonymityStatsSnapshot>;
+    if (
+      data &&
+      data.v === 1 &&
+      data.addressFree === true &&
+      (data.source === "live-rpc" || data.source === "unavailable") &&
+      typeof data.degraded === "boolean" &&
+      Array.isArray(data.buckets) &&
+      data.buckets.length > 0
+    ) {
+      return data as AnonymityStatsSnapshot;
+    }
+    return buildFallbackAnonymitySnapshot();
+  } catch {
+    return buildFallbackAnonymitySnapshot();
+  }
+}
+
+export interface GalileoInboxBalanceEntry {
+  tokenSymbol: "USDT" | "USDC" | "OTHER";
+  unspentAmountWei: bigint;
+  unspentNotes: number;
+}
+
+export interface GalileoInboxScanResult {
+  indexerUrl: string;
+  payAddress: string;
+  fingerprint: string;
+  chainId: 56;
+  discoveredEncryptedTags: number;
+  decryptedNotes: number;
+  spentNotes: number;
+  unspentNotes: number;
+  balances: GalileoInboxBalanceEntry[];
+  txHashes: string[];
+  privacyBoundary: string;
+}
+
+/**
+ * OPT-IN Galileo v2 official indexer balance scan (aligned with `anoma/anoma-app-sdk#90`).
+ * - Never called during default zero-leak Claim Desk inspection.
+ * - Sends `GET /tags` with `x-discovery-key` header and auto-registers via `POST /add_key` on `401`.
+ * - Strictly filters to BSC Mainnet (`chain === 56`) per PR #90 guidance.
+ */
+export async function scanGalileoV2Inbox(args: {
+  seedHex: string;
+  indexerUrl?: string;
+  fetchFn?: typeof fetch;
+}): Promise<GalileoInboxScanResult> {
+  const cleanSeed = args.seedHex.trim().replace(/^0x/i, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(cleanSeed)) {
+    throw new Error("Expected a 64-hex (32-byte) Browser Identity seed to scan Galileo v2.");
+  }
+  await getLiveLogic();
+  const seedBytes = fromHexStr(cleanSeed);
+  const kr = createUserKeyringFromIkm(new Uint8Array(seedBytes) as Uint8Array<ArrayBuffer>, "anoma-pay:keyring-seed");
+  const pub = extractUserPublicKeys(kr);
+  const payAddress = encodePayAddress(pub);
+  const indexerUrl = args.indexerUrl ?? LIVE_GALILEO_INDEXER_URL;
+  const client = new IndexerClient({
+    baseUrl: indexerUrl,
+    apiVersion: "v2",
+    fetch: args.fetchFn ?? fetch,
+  });
+
+  const resp = await client.ensureAndFetchResources({
+    public_key: toHexStr(kr.discoveryKeyPair.publicKey),
+    secret_key: toHexStr(kr.discoveryKeyPair.privateKey),
+  });
+
+  const pinnedPa = LIVE_BSC_PINS.protocolAdapter.replace(/^0x/i, "").toLowerCase();
+  const bscBuckets = (resp.resources ?? []).filter(
+    r => r.chain === LIVE_BSC_PINS.chainId && r.contract.replace(/^0x/i, "").toLowerCase() === pinnedPa,
+  );
+
+  const encryptedItems: EncryptedResource[] = [];
+  const txSet = new Set<string>();
+  for (const bucket of bscBuckets) {
+    for (const item of bucket.resources ?? []) {
+      const txHash = item.transaction_hash.startsWith("0x")
+        ? item.transaction_hash.toLowerCase()
+        : `0x${item.transaction_hash.toLowerCase()}`;
+      txSet.add(txHash);
+      const blob = item.resource_payload.blob.startsWith("0x")
+        ? (item.resource_payload.blob as `0x${string}`)
+        : (`0x${item.resource_payload.blob}` as `0x${string}`);
+      encryptedItems.push({
+        payload: blob,
+        transactionHash: txHash,
+        transactionTimestamp: 0,
+        chainId: LIVE_BSC_PINS.chainId,
+      });
+    }
+  }
+
+  let decryptedNotes = 0;
+  let spentNotes = 0;
+  let unspentNotes = 0;
+  const totals: Record<"USDT" | "USDC" | "OTHER", { wei: bigint; count: number }> = {
+    USDT: { wei: 0n, count: 0 },
+    USDC: { wei: 0n, count: 0 },
+    OTHER: { wei: 0n, count: 0 },
+  };
+
+  if (encryptedItems.length > 0) {
+    // M2 fail-closed: NEVER swallow decryption or nullifier-status errors (doing so could inflate unspent balance or mask real failures).
+    const decrypted = await deserializeResourcesPayload(kr.encryptionKeyPair.privateKey, encryptedItems);
+    if (decrypted.length === 0) {
+      throw new Error(
+        `Galileo v2 returned ${encryptedItems.length} encrypted tag(s), but local decryption produced 0 valid resources; refusing to report an unverified 0 balance.`,
+      );
+    }
+    const persistent = pickNonEphemeralResources(decrypted);
+    const withNfs = attachNullifiers(persistent, new NullifierKey(kr.nullifierKeyPair.nk));
+    decryptedNotes = withNfs.length;
+
+    const spentSet = new Set<string>();
+    if (withNfs.length > 0) {
+      const nfTags = withNfs.map(r => r.nullifierHex.replace(/^0x/i, "").toLowerCase());
+      const nfResp = await client.nullifyingTransactions(nfTags);
+      for (const c of nfResp) {
+        if (c.chain_id !== LIVE_BSC_PINS.chainId) continue;
+        for (const n of c.nullifiers ?? []) {
+          spentSet.add(n.tag.replace(/^0x/i, "").toLowerCase());
+        }
+      }
+    }
+
+    const usdtAddr = LIVE_BSC_PINS.tokens.USDT.address.toLowerCase();
+    const usdcAddr = LIVE_BSC_PINS.tokens.USDC.address.toLowerCase();
+    const pinnedForwarder = LIVE_BSC_PINS.forwarder.toLowerCase();
+
+    for (const item of withNfs) {
+      const nf = item.nullifierHex.replace(/^0x/i, "").toLowerCase();
+      if (spentSet.has(nf)) {
+        spentNotes++;
+        continue;
+      }
+      unspentNotes++;
+      const tokAddr = item.erc20TokenAddress.toLowerCase();
+      const fwdMatch = item.forwarder.toLowerCase() === pinnedForwarder;
+      const sym: "USDT" | "USDC" | "OTHER" =
+        fwdMatch && tokAddr === usdtAddr ? "USDT" : fwdMatch && tokAddr === usdcAddr ? "USDC" : "OTHER";
+      totals[sym].wei += item.encoded.quantity;
+      totals[sym].count += 1;
+    }
+  }
+
+  const balances: GalileoInboxBalanceEntry[] = (["USDT", "USDC", "OTHER"] as const)
+    .filter(sym => totals[sym].count > 0)
+    .map(sym => ({ tokenSymbol: sym, unspentAmountWei: totals[sym].wei, unspentNotes: totals[sym].count }));
+
+  return {
+    indexerUrl,
+    payAddress,
+    fingerprint: formatPayFingerprint(payAddress),
+    chainId: 56,
+    discoveredEncryptedTags: encryptedItems.length,
+    decryptedNotes,
+    spentNotes,
+    unspentNotes,
+    balances,
+    txHashes: [...txSet],
+    privacyBoundary:
+      "Opt-in Galileo v2 scan sent x-discovery-key over HTTPS and permanently registers this discovery key via POST /add_key on first 401. Galileo can correlate future notes arriving for this key along with IP/timing, but CANNOT read plaintext amounts or spend funds.",
+  };
 }
 
 /**

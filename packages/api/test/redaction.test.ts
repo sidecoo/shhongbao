@@ -124,17 +124,30 @@ describe("Gate 3 red-team regressions (SHB-L03)", () => {
     expect(out).toBe("error for key [redacted] and [redacted]");
   });
 
-  it("redacts sensitive ClientOptions headers (Authorization / x-api-key) echoed in error bodies and URL-encodes discovery key path", async () => {
+  it("redacts sensitive ClientOptions headers (Authorization / x-api-key / x-discovery-key) echoed in error bodies and URL-encodes legacy v1 discovery key path", async () => {
     const token = "Bearer super-secret-heliax-token-12345";
     let capturedUrl = "";
     const f: FetchLike = async url => {
       capturedUrl = url;
-      return respond(401, { error: `rejected header ${token}` });
+      return respond(401, { error: `rejected header ${token} and key ${KEY}/../injected` });
     };
-    const c = new IndexerClient({ baseUrl: "http://x", fetch: f, headers: { Authorization: token } });
-    const e = await c.resources(`${KEY}/../injected`).catch(x => x);
+    const cV1 = new IndexerClient({ baseUrl: "http://x", fetch: f, apiVersion: "v1", headers: { Authorization: token } });
+    const eV1 = await cV1.resources(`${KEY}/../injected`).catch(x => x);
     expect(capturedUrl).toContain("%2F..%2Finjected");
-    expect(everything(e)).not.toContain("super-secret-heliax-token-12345");
-    expect(everything(e)).not.toContain(KEY);
+    expect(everything(eV1)).not.toContain("super-secret-heliax-token-12345");
+    expect(everything(eV1)).not.toContain(KEY);
+
+    let capturedHeaders: Record<string, string> = {};
+    const fV2: FetchLike = async (url, init = {}) => {
+      capturedUrl = url;
+      capturedHeaders = (init.headers ?? {}) as Record<string, string>;
+      return respond(401, { error: `unauthorized x-discovery-key ${KEY} with ${token}` });
+    };
+    const cV2 = new IndexerClient({ baseUrl: "http://x", fetch: fV2, headers: { Authorization: token } });
+    const eV2 = await cV2.resources(KEY).catch(x => x);
+    expect(capturedUrl).toBe("http://x/tags");
+    expect(capturedHeaders["x-discovery-key"]).toBe(KEY);
+    expect(everything(eV2)).not.toContain(KEY);
+    expect(everything(eV2)).not.toContain("super-secret-heliax-token-12345");
   });
 });

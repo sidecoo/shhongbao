@@ -22,6 +22,10 @@ export type ApiVersion = "v1" | "v2";
 
 export const pathsForVersion = (v: ApiVersion = "v1") => (v === "v2" ? ApiPathsV2 : ApiPaths);
 
+export const LIVE_BACKEND_URL = "https://pay.v2.prod.heliax.app" as const;
+export const LIVE_GALILEO_INDEXER_URL = "https://galileo.v2.prod.heliax.app" as const;
+export const INDEXER_DISCOVERY_HEADER = "x-discovery-key" as const;
+
 export const IndexerPaths = {
   health: "/health",
   addKeys: "/add_key",

@@ -3,6 +3,7 @@ import {
   MUTATION_ROWS,
   NODE_WASM_PATCH_DIFF,
   UPSTREAM_ISSUE_URL,
+  UPSTREAM_PR90_URL,
 } from "../data/telemetry.js";
 import { esc } from "../ui-helpers.js";
 
@@ -43,7 +44,7 @@ export function renderEvidenceView(container: HTMLElement): void {
         <p class="eyebrow">Verification &amp; Live BSC Proofs · Source: <code>evidence.json</code></p>
         <h1 id="page-heading" tabindex="-1">Live BSC Mainnet Proofs, Mutation Score &amp; SDK Contributions</h1>
         <p class="page-lead">
-          Every claim in Shhongbao v2 is backed by <strong>${liveBscTxCount} real BSC Mainnet AnomaPay v2 settlements</strong> (zero-credential Permit2 Wrap, Shielded Split, Zero-Gas Unwrap Claim, $0-Fee Shielded Claim, Recipient Re-Spend, and Zero-Gas Sender Reclaim), 279 automated tests, Stryker mutation killing, and upstream issue <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">#88</a> for <code>@anomaorg/anoma-app-sdk</code> 2.0.1.
+          Every claim in Shhongbao v3 is backed by <strong>${liveBscTxCount} real BSC Mainnet AnomaPay v2 settlements</strong> (zero-credential Permit2 Wrap, Shielded Split, Zero-Gas Unwrap Claim, $0-Fee Shielded Claim, Recipient Re-Spend, and Zero-Gas Sender Reclaim), 299 automated tests across 7 workspaces (including zero-key <code>@shhongbao/mcp</code>), Stryker mutation killing, and upstream issue <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">#88</a> → Heliax <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer">PR #90</a>.
         </p>
       </div>
     </header>
@@ -56,8 +57,8 @@ export function renderEvidenceView(container: HTMLElement): void {
       </div>
       <div class="stat-card">
         <div class="stat-label">Automated Suite</div>
-        <div class="stat-value num">279</div>
-        <div class="stat-note">Core · API · Mock · E2E · Worker · Web</div>
+        <div class="stat-value num">299</div>
+        <div class="stat-note">Core · API · MCP · Mock · E2E · Worker · Web</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Stryker Mutation Score</div>
@@ -109,18 +110,19 @@ export function renderEvidenceView(container: HTMLElement): void {
       </section>
 
       <section class="sheet" aria-labelledby="upstream-heading">
-        <h2 id="upstream-heading">Upstream Contribution: <code>anoma-app-sdk#88</code></h2>
+        <h2 id="upstream-heading">Upstream Contribution: <code>anoma-app-sdk#88</code> → Official <code>PR #90</code></h2>
         <p class="field-hint" style="margin-top:0;">
-          While building Shhongbao against <code>@anomaorg/anoma-app-sdk@2.0.1</code>, we reproduced and documented three real SDK issues:
+          While building Shhongbao against <code>@anomaorg/anoma-app-sdk@2.0.1</code>, we filed Issue <code>#88</code> documenting three real SDK issues. On <strong>2026-12-22</strong>, Heliax engineer Harrison Mendonça (<code>euharrison</code>) replied directly to our Issue <code>#88</code> and opened official <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer"><strong>PR #90</strong></a> (<code>docs: balance example on sdk v2</code>); Shhongbao v3 immediately adopted its Galileo v2 header contract (<code>x-discovery-key</code> + <code>401 → POST /add_key</code>).
         </p>
         <ul style="margin:0 0 0.85rem;padding-left:1.2rem;font-size:0.86rem;color:var(--ink-2);">
           <li><strong>Node.js <code>initSdk()</code> failure:</strong> <code>arm-bindings</code> calls <code>fetch(new URL("…wasm", import.meta.url))</code>, which fails under Node's <code>fetch</code> on <code>file:</code> URLs.</li>
-          <li><strong><code>examples/balance</code> broken in 2.0.1:</strong> imports <code>IndexerClient</code>, <code>TransferBackendClient</code>, and helpers removed in PR #69.</li>
+          <li><strong><code>examples/balance</code> broken in 2.0.1:</strong> imports removed in PR #69 — directly resolved upstream in Heliax <code>PR #90</code> following our report.</li>
           <li><strong><code>PublicKey.toBase64()</code> quirk:</strong> returns 68-byte base64 of a JSON-quoted hex string rather than raw key bytes; handled cleanly by <code>keyId()</code>.</li>
         </ul>
         <div class="btn-row" style="margin-bottom:0.85rem;">
           <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">View GitHub Issue #88 ↗</a>
-          <span class="badge badge-hidden">✓ Local Patch Verified</span>
+          <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-ink btn-sm">Heliax Official PR #90 ↗</a>
+          <span class="badge badge-hidden">✓ Adopted in v3</span>
         </div>
         <pre class="code-block" aria-label="Unified diff of 0001-arm-bindings-node-file-url.patch"><code>${renderDiffHtml(NODE_WASM_PATCH_DIFF)}</code></pre>
       </section>

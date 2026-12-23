@@ -70,38 +70,44 @@
   {
     "kind": "test",
     "ref": "packages/core/test/",
-    "what": "Unit, property (fast-check), frozen vectors, v2 Permit2 + 18-decimal units + pinned feePublicKeys + hard fee caps + deterministic randSeed + strict EIP-55 + compact #v2./#v2p. fragments + red-team regressions (181 tests passed)",
-    "at": "2026-12-19T15:44:00Z"
+    "what": "Unit, property (fast-check), frozen vectors, v2 Permit2 + 18-decimal units + pinned feePublicKeys + hard fee caps + deterministic randSeed + strict EIP-55 + compact #v2./#v2p. fragments + v3 Forwarder k-anonymity radar & STARK/academic metadata + red-team regressions (186 tests passed)",
+    "at": "2026-12-23T16:12:00Z"
   },
   {
     "kind": "test",
     "ref": "packages/api/test/",
-    "what": "AnomaPay 2.0 v1 & v2 (pay.v2.prod.heliax.app) ordered resources[] API client + live status/fee parsing + credential & key redaction (30 tests passed)",
-    "at": "2026-12-19T15:16:00Z"
+    "what": "AnomaPay 2.0 v1 & v2 (pay.v2.prod.heliax.app) ordered resources[] API client + Galileo v2 PR #90 x-discovery-key header & 401->/add_key auto-retry + live status/fee parsing + credential & discovery-key redaction (34 tests passed)",
+    "at": "2026-12-23T16:12:00Z"
+  },
+  {
+    "kind": "test",
+    "ref": "packages/mcp/test/mcp.test.ts",
+    "what": "Zero-key @shhongbao/mcp JSON-RPC 2.0 server: 4 tools (k-anonymity radar, budget-capped packet planner, SDK Pay Address verifier, offline receipt/redacted recovery auditor) + fail-closed anti-injection & secret rejection guards (6 tests passed)",
+    "at": "2026-12-23T16:12:00Z"
   },
   {
     "kind": "test",
     "ref": "packages/mock-backend/test/mock.test.ts",
-    "what": "Simulated backend structural validation (real SDK nullifier/commitment checks), conflict rejection, and fault injection (22 tests passed, simulated)",
-    "at": "2026-12-19T15:16:00Z"
+    "what": "Simulated backend structural validation (real SDK nullifier/commitment checks), dual v1/v2 indexer support, conflict rejection, and fault injection (22 tests passed, simulated)",
+    "at": "2026-12-23T16:12:00Z"
   },
   {
     "kind": "test",
     "ref": "packages/e2e/test/e2e.test.ts",
     "what": "End-to-end flows: group packet, race collision, unknown-outcome journal, cleared-browser recovery, dedicated links, BSC 15-block settlement gate (14 tests passed, simulated)",
-    "at": "2026-12-19T15:16:00Z"
+    "at": "2026-12-23T16:12:00Z"
   },
   {
     "kind": "test",
     "ref": "packages/worker/test/worker.test.ts",
-    "what": "Cloudflare Worker write-once encrypted manifest store with 30-day TTL, per-IP rate limit, Bearer/HMAC gate, 60s cache TTL, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, and disabled per-share lookup (9 tests passed)",
-    "at": "2026-12-19T15:16:00Z"
+    "what": "Cloudflare Worker write-once encrypted manifest store with 30-day TTL, per-IP rate limit, Bearer/HMAC gate, 60s cache TTL, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, disabled per-share lookup (410), and address-free GET /anonymity-stats Forwarder histogram (11 tests passed)",
+    "at": "2026-12-23T16:12:00Z"
   },
   {
     "kind": "test",
     "ref": "apps/web/test/",
-    "what": "Static frontend unit, security, Live v2 Permit2 lock & crash-recovery state machine (C1/H2/H5/H6/M2/M6/L7), 18-decimal precision isolation guard, 100% EN/zh-TW i18n parity, strict CSP + _headers, and simulated studio regressions (23 tests passed)",
-    "at": "2026-12-19T15:44:00Z"
+    "what": "Static frontend unit, security, Live v2/v3 Permit2 lock & crash-recovery state machine, 18-decimal precision isolation guard, 100% EN/zh-TW i18n parity, strict CSP + _headers (with Galileo v2 opt-in), zero-tracking offline SVG share card, Worker k-anonymity radar, opt-in Galileo v2 scan, and simulated studio regressions (26 tests passed)",
+    "at": "2026-12-23T16:12:00Z"
   },
   {
     "kind": "benchmark",
@@ -127,8 +133,14 @@
   {
     "kind": "audit",
     "ref": "https://github.com/anoma/anoma-app-sdk/issues/88",
-    "what": "Upstream issue & verified local patch for @anomaorg/anoma-app-sdk 2.0.1: Node.js initSdk() file: WASM fetch failure and examples/balance missing exports",
+    "what": "Upstream issue & verified local patch for @anomaorg/anoma-app-sdk 2.0.1: Node.js initSdk() file: WASM fetch failure and examples/balance missing exports (prompted Heliax PR #90)",
     "at": "2026-12-18T11:08:00Z"
+  },
+  {
+    "kind": "audit",
+    "ref": "https://github.com/anoma/anoma-app-sdk/pull/90",
+    "what": "Heliax official PR #90 (docs: balance example on sdk v2) opened 2026-12-22 in direct reply to our Issue #88; Galileo v2 x-discovery-key header + 401->POST /add_key contract adopted in Shhongbao v3",
+    "at": "2026-12-22T16:04:52Z"
   },
   {
     "kind": "audit",

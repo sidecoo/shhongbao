@@ -283,6 +283,7 @@ function renderShell(): void {
           void inspectCapturedFragment(fragment, true);
         },
         renderShell,
+        engine.config.workerUrl,
       );
     } else {
       renderSendView(

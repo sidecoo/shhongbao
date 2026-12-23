@@ -1,3 +1,4 @@
+import { ACADEMIC_REFERENCES, POST_QUANTUM_COMPARISON } from "@anomapay/core";
 import {
   BSC_EMPIRICAL_DATA,
   VISIBILITY_DATA,
@@ -207,6 +208,53 @@ export function renderVisibilityView(
           <div class="kv-pair"><span class="kv-key">Funding-source graph leak</span><span class="kv-val" style="color:var(--emerald);">Eliminated (fee paid inside share)</span></div>
           <div class="kv-pair"><span class="kv-key">Honest remaining risk</span><span class="kv-val" style="color:var(--amber);">Small BSC pool (${BSC_EMPIRICAL_DATA.anomaPayBsc72h.actionExecutedCount} actions / 72 h) → timing correlation</span></div>
         </article>
+      </div>
+    </section>
+
+    <section style="margin-top:1.75rem;" aria-labelledby="pq-heading">
+      <p class="eyebrow">Post-Quantum &amp; Verifier Architecture · ${esc(POST_QUANTUM_COMPARISON.statementDate)}</p>
+      <h2 id="pq-heading">AnomaPay RISC Zero STARK-to-Groth16 Architecture vs. Monolithic BN254 Pools</h2>
+      <p class="field-hint" style="margin-top:0;max-width:78ch;">
+        ${esc(POST_QUANTUM_COMPARISON.sourceNote)}: ARM logic proves off-chain in RISC Zero's STARK zkVM and currently settles on BSC via a routed Groth16 (BN254) verifier wrapper — giving modular verifier rotation without rewriting circuits, while honestly disclosing today's classical EVM boundaries.
+      </p>
+      <div tabindex="0" role="region" aria-labelledby="pq-caption" class="table-wrapper">
+        <table class="data-table stackable">
+          <caption id="pq-caption">Honest architectural and post-quantum comparison between AnomaPay's RISC Zero routed verifier and monolithic BN254 pools</caption>
+          <thead>
+            <tr>
+              <th scope="col">Dimension</th>
+              <th scope="col">AnomaPay / Shhongbao (RISC Zero STARK + Routed Verifier)</th>
+              <th scope="col">Monolithic BN254 Elliptic-Curve SNARK Pools</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${POST_QUANTUM_COMPARISON.rows
+              .map(
+                row => `<tr>
+                  <th scope="row">${esc(row.dimension)}</th>
+                  <td data-label="AnomaPay STARK">${esc(row.anomaPayStark)}</td>
+                  <td data-label="BN254 SNARK">${esc(row.bn254Snark)}</td>
+                </tr>`,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section style="margin-top:1.75rem;" aria-labelledby="academic-heading">
+      <p class="eyebrow">Peer-Reviewed &amp; Formal Protocol Grounding</p>
+      <h2 id="academic-heading">Academic References Behind Shhongbao's Defenses</h2>
+      <div class="two-col">
+        ${ACADEMIC_REFERENCES.map(
+          ref => `<article class="sheet">
+            <div class="stat-label mono">${esc(ref.identifier)}</div>
+            <h3 style="margin:0.25rem 0 0.35rem;">${esc(ref.title)}</h3>
+            <p class="field-hint" style="margin:0 0 0.45rem;">${esc(ref.authors)} · ${esc(ref.venue)}</p>
+            <p style="margin:0 0 0.55rem;font-size:0.85rem;color:var(--ink-2);">${esc(ref.relevance)}</p>
+            <a href="${esc(ref.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Open Reference ↗</a>
+          </article>`,
+        ).join("")}
       </div>
     </section>
   `;

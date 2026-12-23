@@ -1,8 +1,8 @@
 # Shhongbao — Shielded Red Packets on AnomaPay (BNB Smart Chain)
 
-> Machine-readable specification for AI agents and developers integrating with Shhongbao v2.
+> Machine-readable specification for AI agents and developers integrating with Shhongbao v3.
 > Repository: https://github.com/sidecoo/shhongbao
-> Protocol: AnomaPay v2 on BNB Smart Chain (chainId 56)
+> Protocol: AnomaPay v2 on BNB Smart Chain (chainId 56) + Galileo v2 Indexer (PR #90) + @shhongbao/mcp
 
 ## 1. Pinned On-Chain & Backend Constants (Fail-Closed)
 - Chain: BNB Smart Chain (`bsc`, `chainId: 56`, `eip155:56`)
@@ -19,9 +19,17 @@
 - Supported BSC Tokens (ALL 18 decimals):
   - USDT: `0x55d398326f99059ff775485246999027b3197955`
   - USDC: `0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d`
-- Self-Hosted Nullifier Snapshot Worker: `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev`
+- AnomaPay v2 Official Galileo Indexer (Opt-In Only, aligned with `anoma/anoma-app-sdk#90`): `https://galileo.v2.prod.heliax.app`
+  - `GET /tags` with `x-discovery-key` HTTP header (`401` triggers `POST /add_key` with `{ public_key, secret_key }`, then retry)
+  - `POST /nullifying-transactions` (`{ "nullifiers": [...] }`)
+  - Strictly filter returned resources to `chain === 56` and pinned BSC ProtocolAdapter.
+- Self-Hosted Nullifier & k-Anonymity Worker: `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev`
   - `GET /nullifiers` (full snapshot; client compares locally)
+  - `GET /anonymity-stats` (address-free BSC Forwarder USDT/USDC denomination histogram via dual-RPC tip-height agreement + primary `eth_getLogs`, 60s cache, fail-closed `unavailable` with zero fabricated counts on RPC divergence)
   - `POST /nullifiers/check` is intentionally `410 Gone` to prevent per-share interest leakage.
+- Zero-Key Local Agent MCP Server (`packages/mcp` / `@shhongbao/mcp`, JSON-RPC 2.0):
+  - Tools: `shhongbao_check_anonymity_buckets`, `shhongbao_plan_packet`, `shhongbao_verify_pay_address`, `shhongbao_verify_receipt_and_recovery`
+  - Enforces strict schema allowlists (`additionalProperties: false`) and strictly refuses camelCase/snake_case secret fields, unallowlisted 64-hex keys, raw `seedHex`, mnemonics, passphrases, or live `#v2.` / `#v2p.` bearer fragments.
 
 ## 2. Compact URL `#fragment` Format (Zero-Backend Live Links)
 - Direct bearer link: `https://shhongbao.sidecoo.com/#/c#v2.<base64url(seed32 || body)>`

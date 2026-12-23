@@ -16,7 +16,14 @@ import {
   readNullifierSnapshot,
   syncNullifiersFromRpc,
 } from "./nullifiers.js";
-import type { FetchFn, KVStore, StoredManifestRecord, SyncReport, WorkerEnv } from "./types.js";
+import {
+  ANONYMITY_CACHE_CONTROL,
+  ANONYMITY_REFRESH_INTERVAL_SEC,
+  DEFAULT_FORWARDER,
+  readCachedAnonymityStats,
+  syncForwarderAnonymityStats,
+} from "./anonymity.js";
+import type { AnonymityStatsSnapshot, FetchFn, KVStore, StoredManifestRecord, SyncReport, WorkerEnv } from "./types.js";
 
 export const HEADER_UPLOAD_PUBKEY = "x-shhongbao-upload-pubkey";
 export const HEADER_UPLOAD_SIG = "x-shhongbao-upload-sig";
@@ -60,7 +67,7 @@ function baseHeaders(corsOrigin: string): Headers {
   );
   h.set(
     "access-control-expose-headers",
-    `${HEADER_UPLOAD_PUBKEY}, ${HEADER_UPLOAD_SIG}, ${HEADER_SIZE_TIER}, x-shhongbao-source, x-shhongbao-no-logs, retry-after`,
+    `${HEADER_UPLOAD_PUBKEY}, ${HEADER_UPLOAD_SIG}, ${HEADER_SIZE_TIER}, x-shhongbao-source, x-shhongbao-no-logs, x-shhongbao-address-free, retry-after`,
   );
   h.set("x-content-type-options", "nosniff");
   h.set("referrer-policy", "no-referrer");
@@ -140,6 +147,9 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
   const fallbackKv = new MemoryKV();
   let lastLiveSyncSec = 0;
   let lastSyncNote = "idle";
+  let lastAnonymitySyncSec = 0;
+  let cachedAnonymityStats: AnonymityStatsSnapshot | null = null;
+  let inFlightAnonymitySync: Promise<AnonymityStatsSnapshot> | null = null;
 
   const resolveKv = (env: WorkerEnv): KVStore => env.SHHONGBAO_KV ?? fallbackKv;
 
@@ -201,6 +211,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         rateLimitPerIpPerMinute: rateLimitPerMin,
         uploadGateEnabled: Boolean(env.UPLOAD_AUTH_TOKEN || env.UPLOAD_HMAC_SECRET),
         perShareNullifierCheckEnabled: false,
+        anonymityStatsEndpoint: "/anonymity-stats",
         nullifierCount: snap.nullifiers.length,
         syncedToBlock: snap.toBlock,
         secondaryRpcVerified: snap.secondaryRpcVerified,
@@ -347,6 +358,53 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
       const snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
       return jsonResponse(200, { ...snap, count: snap.nullifiers.length }, cors, {
         "x-shhongbao-source": "cache-advisory",
+      });
+    }
+
+    // ---- Address-Free Forwarder k-Anonymity Histogram (v3 A2) ----
+    if (method === "GET" && path === "/anonymity-stats") {
+      const now = nowSec();
+      const forwarder = env.FORWARDER_ADDRESS ?? DEFAULT_FORWARDER;
+      if (cachedAnonymityStats && now - lastAnonymitySyncSec < ANONYMITY_REFRESH_INTERVAL_SEC) {
+        return jsonResponse(200, cachedAnonymityStats, cors, {
+          "cache-control": ANONYMITY_CACHE_CONTROL,
+          "x-shhongbao-source": cachedAnonymityStats.source,
+          "x-shhongbao-address-free": "true",
+        });
+      }
+      const kvCached = await readCachedAnonymityStats(kv);
+      if (kvCached && now - kvCached.updatedAt < ANONYMITY_REFRESH_INTERVAL_SEC) {
+        cachedAnonymityStats = kvCached;
+        lastAnonymitySyncSec = now;
+        return jsonResponse(200, kvCached, cors, {
+          "cache-control": ANONYMITY_CACHE_CONTROL,
+          "x-shhongbao-source": kvCached.source,
+          "x-shhongbao-address-free": "true",
+        });
+      }
+      if (!inFlightAnonymitySync) {
+        inFlightAnonymitySync = syncForwarderAnonymityStats({
+          kv,
+          primaryRpcUrl: env.PRIMARY_RPC_URL,
+          secondaryRpcUrl: env.SECONDARY_RPC_URL,
+          chainId,
+          forwarder,
+          confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
+          maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
+          windowBlocks: 1_000,
+          fetchFn: options.fetchFn,
+          now: nowSec,
+        }).finally(() => {
+          inFlightAnonymitySync = null;
+        });
+      }
+      const fresh = await inFlightAnonymitySync;
+      cachedAnonymityStats = fresh;
+      lastAnonymitySyncSec = nowSec();
+      return jsonResponse(200, fresh, cors, {
+        "cache-control": ANONYMITY_CACHE_CONTROL,
+        "x-shhongbao-source": fresh.source,
+        "x-shhongbao-address-free": "true",
       });
     }
 

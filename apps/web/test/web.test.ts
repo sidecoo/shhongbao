@@ -56,6 +56,7 @@ describe("apps/web: telemetry, visibility.json, evidence.json, CSP & DOM hygiene
     expect(html).toContain("default-src 'self'");
     expect(html).toContain("https://shhongbao.sidecoo.com");
     expect(html).toContain("https://pay.v2.prod.heliax.app");
+    expect(html).toContain("https://galileo.v2.prod.heliax.app");
     expect(html).toContain("https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev");
     expect(html).not.toContain("shhongbao-worker.pages.dev");
     expect(html).not.toContain("shhongbao.pages.dev");
@@ -69,6 +70,7 @@ describe("apps/web: telemetry, visibility.json, evidence.json, CSP & DOM hygiene
     expect(headers).toContain("Referrer-Policy: no-referrer");
     expect(headers).toContain("https://shhongbao.sidecoo.com");
     expect(headers).toContain("https://pay.v2.prod.heliax.app");
+    expect(headers).toContain("https://galileo.v2.prod.heliax.app");
     expect(headers).not.toMatch(/connect-src[^;]*\bhttps:\s*;/i);
 
     const mainSrc = readFileSync(resolve(__dirname, "../src/main.ts"), "utf8");

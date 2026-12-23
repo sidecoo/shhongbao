@@ -13,8 +13,14 @@ import {
   type StorageLike,
 } from "../src/live/lock.js";
 import { checkPermit2NonceUsedRpc } from "../src/live/wallet.js";
-import { conservativeSplitFeeBufferWei } from "../src/live/live-engine.js";
+import {
+  conservativeSplitFeeBufferWei,
+  fetchWorkerAnonymityStats,
+  scanGalileoV2Inbox,
+} from "../src/live/live-engine.js";
+import { renderOfflineRedPacketSvg } from "../src/live/share-card.js";
 import { extractCompactFromInput } from "../src/views/live-claim.js";
+import { initSdkNode } from "@anomapay/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LIVE_DIR = path.resolve(__dirname, "../src/live");
@@ -177,5 +183,161 @@ describe("Compact v2 URL fragment extraction", () => {
     expect(extractCompactFromInput("#v2p.xyz789")).toBe("v2p.xyz789");
     expect(extractCompactFromInput("https://shhongbao.sidecoo.com/#/c#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")).toBeNull();
     expect(extractCompactFromInput("")).toBeNull();
+  });
+});
+
+describe("v3 A1/A2/A3 frontend guards: offline share card, Worker anonymity stats & opt-in Galileo v2 scan", () => {
+  it("A3 + H2 regression: renders zero-tracking offline SVG card with strict XML escaping, zero external requests, and NEVER seeds seal from on-chain tx hashes", () => {
+    const xssGreeting = `<script>alert("x")</script> & Happy '2026'`;
+    const svg = renderOfflineRedPacketSvg({
+      greeting: xssGreeting,
+      tokenSymbol: "USDT",
+      shareCount: 4,
+      passphraseProtected: true,
+      visualNonce: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+    });
+    expect(svg.startsWith("<svg ")).toBe(true);
+    expect(svg.endsWith("</svg>")).toBe(true);
+    expect(svg).not.toContain("<script>");
+    expect(svg).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
+    expect(svg).toContain("4 SHIELDED USDT SHARES");
+    expect(svg).toContain("PASSPHRASE LOCKED (#v2p. scrypt)");
+    expect(svg).toContain("0 Telegram chat_ids");
+    // Zero external URL fetches inside SVG (only the standard XML namespace is allowed)
+    expect(svg.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toMatch(/https?:\/\//i);
+    expect(svg).not.toMatch(/<image|xlink:href|@import/i);
+    expect(svg).not.toContain("v2.");
+
+    // H2 static regression: live-send.ts MUST NOT pass step1TxHash or step2TxHash into renderOfflineRedPacketSvg
+    const liveSendSrc = fs.readFileSync(path.resolve(__dirname, "../src/views/live-send.ts"), "utf8");
+    const svgCallBlock = liveSendSrc.slice(liveSendSrc.indexOf("renderOfflineRedPacketSvg("), liveSendSrc.indexOf("renderOfflineRedPacketSvg(") + 400);
+    expect(svgCallBlock).not.toMatch(/step1TxHash|step2TxHash/);
+    expect(svgCallBlock).toContain("cardVisualNonce");
+  });
+
+  it("A2 + H3 regression: fetchWorkerAnonymityStats uses live Worker JSON when healthy and fails closed with ZERO fabricated counts when offline", async () => {
+    const offline = await fetchWorkerAnonymityStats("https://worker.invalid", async () => {
+      throw new TypeError("offline");
+    });
+    expect(offline.source).toBe("unavailable");
+    expect(offline.degraded).toBe(true);
+    expect(offline.addressFree).toBe(true);
+    expect(offline.totalEvents).toBe(0);
+    expect(offline.mostCrowdedBucket).toBeNull();
+    expect(offline.mostCrowdedK).toBe(0);
+
+    const live = await fetchWorkerAnonymityStats("https://worker.invalid", async () =>
+      new Response(
+        JSON.stringify({
+          v: 1,
+          chainId: 56,
+          forwarder: "0x4902fdf89caa9f5957892367fe6ef2fa65daa607",
+          windowBlocks: 1000,
+          fromBlock: 100,
+          toBlock: 1100,
+          updatedAt: 1_800_000_000,
+          source: "live-rpc",
+          degraded: false,
+          addressFree: true,
+          totalEvents: 7,
+          totalWraps: 4,
+          totalUnwraps: 3,
+          nonStandardEvents: 0,
+          mostCrowdedBucket: "5.00",
+          mostCrowdedK: 7,
+          buckets: [{ bucket: "5.00", amountWei: "5000000000000000000", wrapCount: 4, unwrapCount: 3, k: 7 }],
+          note: "live",
+        }),
+        { status: 200 },
+      ),
+    );
+    expect(live.source).toBe("live-rpc");
+    expect(live.degraded).toBe(false);
+    expect(live.mostCrowdedBucket).toBe("5.00");
+    expect(live.mostCrowdedK).toBe(7);
+  });
+
+  it("A1 + M2 regression: opt-in scanGalileoV2Inbox uses x-discovery-key header, auto-registers on 401, filters to BSC chain 56, and fails closed if decryption fails", async () => {
+    await initSdkNode();
+    const seen: { method: string; url: string; header?: string }[] = [];
+    let registered = false;
+
+    // Case 1: Empty BSC tag set (0 tags) succeeds cleanly with chain 56 filtering (ignoring Base 8453)
+    const emptyBscFetch: typeof fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      const method = init?.method ?? "GET";
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push({ method, url: u, header: headers["x-discovery-key"] });
+      if (method === "GET" && u.endsWith("/tags")) {
+        if (!registered) return new Response(JSON.stringify({ error: "unregistered" }), { status: 401 });
+        return new Response(
+          JSON.stringify({
+            resources: [
+              // Non-BSC chain (Base = 8453) MUST be filtered out per PR #90 guidance
+              {
+                chain: 8453,
+                contract: "96F77C57A9FD3C3BD9FA249DED3D81335BFD053B",
+                resources: [{ resource_payload: { blob: "00", id: "base_1" }, transaction_hash: "11".repeat(32) }],
+              },
+              // BSC chain 56 empty
+              {
+                chain: 56,
+                contract: "96F77C57A9FD3C3BD9FA249DED3D81335BFD053B",
+                resources: [],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === "POST" && u.endsWith("/add_key")) {
+        registered = true;
+        return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    const result = await scanGalileoV2Inbox({
+      seedHex: "33".repeat(32),
+      indexerUrl: "https://galileo.v2.prod.heliax.app",
+      fetchFn: emptyBscFetch,
+    });
+
+    expect(seen.map(s => `${s.method} ${s.url.replace("https://galileo.v2.prod.heliax.app", "")}`)).toEqual([
+      "GET /tags",
+      "POST /add_key",
+      "GET /tags",
+    ]);
+    expect(seen[0]?.header).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.chainId).toBe(56);
+    expect(result.discoveredEncryptedTags).toBe(0); // Base 8453 tag ignored
+
+    // Case 2 (M2 fail-closed): Undecryptable BSC blob MUST throw instead of silently displaying "0 unspent notes"
+    const corruptBscFetch: typeof fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if ((init?.method ?? "GET") === "GET" && u.endsWith("/tags")) {
+        return new Response(
+          JSON.stringify({
+            resources: [
+              {
+                chain: 56,
+                contract: "96F77C57A9FD3C3BD9FA249DED3D81335BFD053B",
+                resources: [{ resource_payload: { blob: "00", id: "corrupt_bsc_1" }, transaction_hash: "22".repeat(32) }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+
+    await expect(
+      scanGalileoV2Inbox({
+        seedHex: "33".repeat(32),
+        indexerUrl: "https://galileo.v2.prod.heliax.app",
+        fetchFn: corruptBscFetch,
+      }),
+    ).rejects.toThrow();
   });
 });

@@ -76,6 +76,21 @@ export const en = {
   liveClaimActionBtn: "Claim Share #{index} ({amount} {token})",
   liveReclaimHeading: "Sender Zero-Gas Reclaim (from Live Recovery Pack JSON)",
   liveReclaimBtn: "Reclaim Unclaimed Shares to BSC Address",
+
+  // v3 Upgrades: k-Anonymity Radar, Offline Share Card & Dual-Mode Galileo v2 Inbox
+  liveRadarTitle: "Live BSC Forwarder k-Anonymity Radar",
+  liveRadarApplyCrowded: "Apply Most Crowded Bucket ({bucket} {token} · k={k})",
+  liveRadarRefresh: "Refresh Live Radar",
+  liveCardHeading: "Zero-Tracking Offline Red Packet Card (SVG / PNG)",
+  liveCardNote: "Generated 100% locally in your browser (zero external requests, 0 Telegram Bot IDs stored, no plaintext amounts or bearer secrets embedded).",
+  liveCardDownloadSvg: "Download Offline SVG Card",
+  liveCardDownloadPng: "Export Offline PNG Card (Canvas)",
+  liveInboxTitle: "Dual-Mode Inbox Privacy Comparison (Worker Snapshot vs. Galileo v2 · PR #90)",
+  liveInboxWorkerTitle: "Default: Zero-Leak Worker Snapshot",
+  liveInboxGalileoTitle: "Opt-In: Official Galileo v2 Indexer (PR #90)",
+  liveInboxConsent: "I understand first scan permanently registers my discovery key on Galileo v2 (POST /add_key), allowing Galileo to correlate future incoming notes along with my IP and query timestamps (it CANNOT read amounts or spend funds).",
+  liveInboxScanBtn: "Scan Galileo v2 Inbox Balance",
+  liveDelayBtn: "Suggest Random Claim Delay (5–30 min)",
 } as const;
 
 export type MessageKey = keyof typeof en;

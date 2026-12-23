@@ -6,22 +6,33 @@ import {
   LIVE_MIN_SHARE_UNITS,
   LIVE_RANDOM_QUANTUM,
   MAX_LIVE_PACKET_UNITS,
+  buildFallbackAnonymitySnapshot,
+  evaluateAmountKAnonymity,
   formatUnits,
   parseUnits,
+  type AnonymityStatsSnapshot,
   type SplitMode,
 } from "@anomapay/core";
 import { t, type Locale } from "../i18n/index.js";
 import {
+  DEFAULT_LIVE_WORKER_URL,
   abortLivePendingRootToWallet,
   buildEmergencyRecoveryJson,
   conservativeSplitFeeBufferWei,
   executeLiveSend,
   executeStep2Split,
   fetchVerifiedLiveConfig,
+  fetchWorkerAnonymityStats,
   formatLiveError,
   reconstructResultFromLock,
   type LiveSendResult,
 } from "../live/live-engine.js";
+import {
+  exportRedPacketCardPng,
+  randomVisualSealNonce,
+  renderOfflineRedPacketSvg,
+  triggerDataUrlDownload,
+} from "../live/share-card.js";
 import { clearLiveLock, evaluateLiveLock, loadLiveLock, saveLiveLock, type LivePendingRecord } from "../live/lock.js";
 import {
   checkPermit2NonceUsedRpc,
@@ -56,6 +67,11 @@ export interface LiveSendState {
   lockStatusNote: string | null;
   lastResult: LiveSendResult | null;
   revealShareLink: boolean;
+  anonymityStats: AnonymityStatsSnapshot;
+  anonymityLoaded: boolean;
+  anonymityLoading: boolean;
+  cardVisualNonce: string;
+  cardExportError: string | null;
 }
 
 export function createInitialLiveSendState(): LiveSendState {
@@ -81,6 +97,11 @@ export function createInitialLiveSendState(): LiveSendState {
     lockStatusNote: null,
     lastResult: null,
     revealShareLink: false,
+    anonymityStats: buildFallbackAnonymitySnapshot(),
+    anonymityLoaded: false,
+    anonymityLoading: false,
+    cardVisualNonce: randomVisualSealNonce(),
+    cardExportError: null,
   };
 }
 
@@ -101,12 +122,26 @@ export function renderLiveSendView(
   backendUrl: string,
   onOpenClaim: (fragment: string) => void,
   onRerender: () => void,
+  workerUrl: string = DEFAULT_LIVE_WORKER_URL,
 ): void {
   const pendingLock: LivePendingRecord | null = loadLiveLock();
   const totalUnits = parseUnits(state.totalInput, LIVE_DECIMALS);
   const minUnits = parseUnits(state.minInput, LIVE_DECIMALS);
   const splitBuffer = conservativeSplitFeeBufferWei(state.count, state.pad);
   const wrapAmount = totalUnits !== undefined ? totalUnits + splitBuffer : undefined;
+  const kAssessment =
+    totalUnits !== undefined && totalUnits > 0n
+      ? evaluateAmountKAnonymity(totalUnits, state.tokenSymbol, state.anonymityStats)
+      : null;
+  const previewCardSvg = renderOfflineRedPacketSvg({
+    greeting: state.message,
+    tokenSymbol: state.lastResult ? state.lastResult.tokenSymbol : state.tokenSymbol,
+    shareCount: state.lastResult ? state.lastResult.amounts.length : Math.max(1, state.count),
+    passphraseProtected: state.lastResult ? state.lastResult.passphraseProtected : Boolean(state.passphrase.trim()),
+    visualNonce: state.cardVisualNonce,
+  });
+  const isLiveRadarHealthy = state.anonymityStats.source === "live-rpc" && !state.anonymityStats.degraded;
+  const maxBucketK = Math.max(1, ...state.anonymityStats.buckets.map(b => b.k));
 
   let formError: string | null = null;
   if (totalUnits === undefined || totalUnits <= 0n) {
@@ -305,7 +340,66 @@ export function renderLiveSendView(
       </section>
 
       <aside class="sheet" aria-labelledby="edge-advisor-heading">
-        <h2 id="edge-advisor-heading">${esc(t(locale, "liveEdgeTitle"))}</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+          <h2 id="edge-advisor-heading" style="margin:0;">${esc(t(locale, "liveRadarTitle"))}</h2>
+          <button type="button" id="live-refresh-radar-btn" class="btn btn-sm" ${state.anonymityLoading ? "disabled" : ""}>${state.anonymityLoading ? "Syncing…" : esc(t(locale, "liveRadarRefresh"))}</button>
+        </div>
+
+        <div class="sheet-inset" style="margin-bottom:0.85rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+            <span class="stat-label">Forwarder Denomination Histogram (Address-Free)</span>
+            <span class="badge ${isLiveRadarHealthy ? "badge-hidden" : "badge-caution"}">
+              ${isLiveRadarHealthy ? `Live Worker · #${state.anonymityStats.toBlock}` : "Unavailable / Degraded (Fail-Closed)"}
+            </span>
+          </div>
+          ${
+            kAssessment
+              ? `<div class="notice ${kAssessment.risk === "good" ? "notice-ok" : kAssessment.risk === "medium" || kAssessment.risk === "unknown" ? "notice-caution" : "notice-warn"}" style="margin:0.55rem 0;">
+                  <strong>${esc(kAssessment.headline)}</strong><br />
+                  <span style="font-size:0.82rem;">${esc(kAssessment.guidance)}</span>
+                </div>`
+              : ""
+          }
+          ${
+            isLiveRadarHealthy
+              ? `<div style="display:grid;gap:0.35rem;margin:0.55rem 0;">
+                  ${state.anonymityStats.buckets
+                    .map(b => {
+                      const pct = b.k > 0 ? Math.max(8, Math.round((b.k / maxBucketK) * 100)) : 0;
+                      const isCrowded = b.bucket === state.anonymityStats.mostCrowdedBucket && b.k > 0;
+                      const isMatched = kAssessment?.matchedBucket === b.bucket;
+                      return `<div style="display:grid;grid-template-columns:56px 1fr 78px;align-items:center;gap:0.45rem;font-size:0.8rem;">
+                        <button type="button" class="btn btn-sm pick-bucket-btn ${isMatched ? "btn-primary" : ""}" data-amt="${esc(b.bucket)}" style="padding:0.15rem 0.35rem;font-size:0.75rem;">${esc(b.bucket)}</button>
+                        <div style="height:10px;background:var(--rule);border-radius:99px;overflow:hidden;">
+                          <div style="width:${pct}%;height:100%;background:${isCrowded ? "var(--emerald)" : isMatched ? "var(--vermilion)" : "var(--ink-2)"};"></div>
+                        </div>
+                        <span class="mono num" style="text-align:right;font-weight:${isCrowded ? "700" : "400"};">k=${b.k} (${b.wrapCount}w/${b.unwrapCount}u)</span>
+                      </div>`;
+                    })
+                    .join("")}
+                </div>`
+              : `<p class="field-hint" style="margin:0.45rem 0;">Live Forwarder counts are hidden while degraded so zero fabricated blending scores are shown. Click Refresh Live Radar or pick a standard preset amount (1.00 / 5.00 / 10.00).</p>`
+          }
+          ${
+            isLiveRadarHealthy && state.anonymityStats.mostCrowdedBucket && state.anonymityStats.mostCrowdedK > 0
+              ? `<div class="btn-row" style="margin-top:0.55rem;">
+                  <button type="button" id="live-apply-crowded-btn" class="btn btn-primary btn-sm" data-amt="${esc(state.anonymityStats.mostCrowdedBucket)}">
+                    ${esc(
+                      t(locale, "liveRadarApplyCrowded", {
+                        bucket: state.anonymityStats.mostCrowdedBucket,
+                        token: state.tokenSymbol,
+                        k: state.anonymityStats.mostCrowdedK,
+                      }),
+                    )}
+                  </button>
+                </div>`
+              : ""
+          }
+          <p class="field-hint" style="margin:0.45rem 0 0;">
+            Source: Worker <code>GET /anonymity-stats</code> (${state.anonymityStats.windowBlocks}-block BSC Forwarder window · 0 user addresses · 0 third-party explorer leaks). Ref: Quesnelle (arXiv:1712.01210), Kappos (USENIX 2018).
+          </p>
+        </div>
+
         <div class="notice notice-warn" style="margin-bottom:0.85rem;">
           ${esc(t(locale, "liveEdgePermit2"))}
         </div>
@@ -323,15 +417,6 @@ export function renderLiveSendView(
               </div>`
             : ""
         }
-        <div class="sheet-inset" style="margin-bottom:0.85rem;">
-          <div class="stat-label">BSC AnomaPay V2 Anonymity Snapshot (${esc(ANONYMITY_SET_SNAPSHOT.capturedAt)})</div>
-          <p class="mono" style="margin:0.3rem 0 0;font-size:0.86rem;">
-            ${ANONYMITY_SET_SNAPSHOT.totalProtocolTxs} shielded txs · ${ANONYMITY_SET_SNAPSHOT.totalShieldedTags} tags · 0 runtime explorer API leaks
-          </p>
-          <p class="field-hint" style="margin:0.35rem 0 0;">
-            Measured BSC fees: Wrap 1→1 = <strong>$0.00</strong> · Shielded Claim = <strong>$0.00</strong> · Split Tier 4 = ~${ANONYMITY_SET_SNAPSHOT.measuredSplitFeeUsdt.tier4} USDT · Unwrap = ~${ANONYMITY_SET_SNAPSHOT.measuredUnwrapFeeUsdt} USDT.
-          </p>
-        </div>
         <div class="sheet-inset">
           <div class="stat-label">Pre-Sign Cryptographic Guards</div>
           <ul style="margin:0.4rem 0 0;padding-left:1.15rem;font-size:0.83rem;color:var(--ink-2);">
@@ -343,6 +428,25 @@ export function renderLiveSendView(
         </div>
       </aside>
     </div>
+
+    <section class="sheet" style="margin-top:1.5rem;" aria-labelledby="offline-card-heading">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.65rem;">
+        <div>
+          <h2 id="offline-card-heading" style="margin:0;">${esc(t(locale, "liveCardHeading"))}</h2>
+          <p class="field-hint" style="margin:0.2rem 0 0;">${esc(t(locale, "liveCardNote"))}</p>
+        </div>
+        <span class="badge badge-hidden">0 External Requests · 0 Telegram IDs</span>
+      </div>
+      <div style="border:1px solid var(--rule);border-radius:12px;overflow:hidden;max-width:640px;margin-bottom:0.85rem;background:#8B1510;">
+        <img alt="Offline Shhongbao Red Packet Card Preview" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewCardSvg)}" style="display:block;width:100%;height:auto;" />
+      </div>
+      ${state.cardExportError ? `<div class="notice notice-err" style="margin-bottom:0.65rem;">${esc(state.cardExportError)}</div>` : ""}
+      <div class="btn-row">
+        <button type="button" id="live-randomize-seal-btn" class="btn btn-sm">Randomize Decorative Seal</button>
+        <button type="button" id="live-download-card-svg-btn" class="btn btn-sm">${esc(t(locale, "liveCardDownloadSvg"))}</button>
+        <button type="button" id="live-download-card-png-btn" class="btn btn-primary btn-sm">${esc(t(locale, "liveCardDownloadPng"))}</button>
+      </div>
+    </section>
 
     ${
       state.lastResult
@@ -382,6 +486,69 @@ export function renderLiveSendView(
         : ""
     }
   `;
+
+  // Trigger initial address-free Worker k-anonymity radar sync once (fail-closed to baseline snapshot if offline)
+  const refreshAnonymityRadar = async () => {
+    if (state.anonymityLoading) return;
+    state.anonymityLoading = true;
+    onRerender();
+    try {
+      state.anonymityStats = await fetchWorkerAnonymityStats(workerUrl || DEFAULT_LIVE_WORKER_URL);
+      state.anonymityLoaded = true;
+    } finally {
+      state.anonymityLoading = false;
+      onRerender();
+    }
+  };
+  if (!state.anonymityLoaded && !state.anonymityLoading && typeof fetch === "function") {
+    state.anonymityLoaded = true;
+    void fetchWorkerAnonymityStats(workerUrl || DEFAULT_LIVE_WORKER_URL).then(snap => {
+      state.anonymityStats = snap;
+      onRerender();
+    });
+  }
+
+  document.getElementById("live-refresh-radar-btn")?.addEventListener("click", () => {
+    void refreshAnonymityRadar();
+  });
+  document.getElementById("live-apply-crowded-btn")?.addEventListener("click", e => {
+    const amt = (e.currentTarget as HTMLButtonElement).dataset.amt;
+    if (amt) {
+      state.totalInput = amt;
+      announce(`Applied most crowded standard bucket ${amt} ${state.tokenSymbol}.`);
+      onRerender();
+    }
+  });
+  container.querySelectorAll<HTMLButtonElement>(".pick-bucket-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const amt = btn.dataset.amt;
+      if (amt) {
+        state.totalInput = amt;
+        onRerender();
+      }
+    });
+  });
+
+  document.getElementById("live-randomize-seal-btn")?.addEventListener("click", () => {
+    state.cardVisualNonce = randomVisualSealNonce();
+    onRerender();
+  });
+  document.getElementById("live-download-card-svg-btn")?.addEventListener("click", () => {
+    state.cardExportError = null;
+    triggerDownload(`shhongbao-card-${Date.now()}.svg`, previewCardSvg, "image/svg+xml;charset=utf-8");
+    announce("Downloaded zero-tracking offline SVG red-packet card.");
+  });
+  document.getElementById("live-download-card-png-btn")?.addEventListener("click", async () => {
+    state.cardExportError = null;
+    try {
+      const pngDataUrl = await exportRedPacketCardPng(previewCardSvg);
+      triggerDataUrlDownload(`shhongbao-card-${Date.now()}.png`, pngDataUrl);
+      announce("Exported zero-tracking offline PNG red-packet card via Canvas.");
+    } catch (err) {
+      state.cardExportError = err instanceof Error ? err.message : String(err);
+      onRerender();
+    }
+  });
 
   // Wallet discovery runs strictly on user Connect click (avoids passive EIP-6963 dispatch & unwanted DOM rebuilds).
 
