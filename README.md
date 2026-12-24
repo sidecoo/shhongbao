@@ -3,6 +3,7 @@
 **One sender, many claimers — amounts, sender-to-claimer graph, and who claimed what stay inside AnomaPay's shielded pool on BNB Smart Chain.** Recipients open a zero-backend chat link (`#/c#v2.<payload>` or passphrase-locked `#/c#v2p.<payload>`) and claim with **zero prior wallet and zero BNB gas** (`$0.00` fee for shielded Pay Address claims, or gasless fee-from-share for EVM Unwrap claims).
 
 - **Live Web App:** https://shhongbao.sidecoo.com (EN / 繁體中文 · **10-Second Zero-Wallet Sample Demo** right above the fold)
+- **Demo Video:** https://youtu.be/hlk9t-Od8is
 - **Source Repository:** https://github.com/sidecoo/shhongbao
 - **Live Nullifier & Historical+Delta k-Anonymity Worker:** `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health` · [`/anonymity-stats`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/anonymity-stats)
 - **Track:** AnomaPay — *Onchain Privacy Made Easy* (BNB Chain Privacy Hackathon)
@@ -49,7 +50,7 @@ Measured from BSC mainnet blocks `134,531,505–137,185,882` (2026-11-20 → 202
 - **1,566 claimer addresses** appear across ≥ 2 packets (cross-packet linkable).
 - **49.4% (329 / 666 sampled)** share their first BNB funding source with another claimer (33.8% trace to personal-operator wallets with nonce < 10,000).
 
-### How Shhongbao v3 Integrates AnomaPay
+### How Shhongbao v4 Integrates AnomaPay
 Shhongbao builds directly on the **AnomaPay Resource Machine** (`@anomaorg/anoma-app-sdk@2.0.1`) with **zero custom smart contracts**:
 - **Zero-Credential Live Send (Two-Step Permit2 Beta):**
   - `N = 1`: Single-step `1→1` Permit2 Wrap (`$0` fee, EIP-712 `PermitWitnessTransferFrom` signed in any EIP-6963 browser wallet).
@@ -70,7 +71,7 @@ Shhongbao builds directly on the **AnomaPay Resource Machine** (`@anomaorg/anoma
 - **Zero-Key Agent MCP (`@shhongbao/mcp`):**
   - Local JSON-RPC 2.0 MCP server (`packages/mcp`) with 4 tools (`shhongbao_check_anonymity_buckets`, `shhongbao_plan_packet`, `shhongbao_verify_pay_address`, `shhongbao_verify_receipt_and_recovery`), per-packet caps + caller-reported stateless daily budget checks, strict schema allowlists (`additionalProperties: false`), and a fail-closed zero-key / anti-injection guard that strictly rejects camelCase/snake_case secret fields, unallowlisted 64-hex keys, raw seeds, mnemonics, and bearer `#v2.` links without echoing them.
 - **Upstream SDK Contribution (`#88` → Heliax Official `PR #90`):**
-  - Our Issue [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) (documenting Node.js `initSdk()` `file:` WASM failure, `examples/balance` export gaps, and `PublicKey.toBase64()` encoding) directly prompted Heliax engineer Harrison Mendonça (`euharrison`) on **2026-12-22** to open official **[PR #90](https://github.com/anoma/anoma-app-sdk/pull/90)** (`docs: balance example on sdk v2`), whose Galileo v2 `x-discovery-key` + `401 → /add_key` contract Shhongbao v3 immediately adopted (`docs/SDK-FINDINGS.md`).
+  - Our Issue [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) (documenting Node.js `initSdk()` `file:` WASM failure, `examples/balance` export gaps, and `PublicKey.toBase64()` encoding) directly prompted Heliax engineer Harrison Mendonça (`euharrison`) on **2026-12-22** to open official **[PR #90](https://github.com/anoma/anoma-app-sdk/pull/90)** (`docs: balance example on sdk v2`), whose Galileo v2 `x-discovery-key` + `401 → /add_key` contract Shhongbao v4 immediately adopted (`docs/SDK-FINDINGS.md`).
 
 ### Verifier & Post-Quantum Architecture + Academic Grounding
 - **RISC Zero STARK-to-Groth16 Routed Verifier vs. Monolithic BN254 Pools (Honest Disclosure):** Verified directly against `@anomaorg/arm-bindings` (`Groth16ReceiptVerifierParameters`) and `ProtocolAdapter v2.0.2`: AnomaPay proves ARM resource transitions off-chain in RISC Zero's hash-based STARK zkVM, then wraps them into a BN254 Groth16 receipt for gas-efficient EVM settlement routed through `RISC_ZERO_VERIFIER_SELECTOR`. Today's quantum soundness boundary therefore sits at the on-chain Groth16/BN254 verifier wrapper (plus classical Permit2 `secp256k1` signatures and ECDH note encryption), while `#v2p.` AES-256-GCM retains 128-bit PQ symmetric security. Unlike monolithic immutable BN254 circuit pools, ARM's STARK zkVM semantics decouple application logic from the verifier so `ProtocolAdapter v2.0.2` can pause (`paused()` / `riscZeroVerifierPaused()`) and rotate verifiers cleanly without rewriting circuits — and Shhongbao checks both on-chain flags before every Permit2 signature.

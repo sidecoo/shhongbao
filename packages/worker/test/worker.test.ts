@@ -775,4 +775,36 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     expect(json.mostCrowdedK).toBe(57 + 2);
     expect(json.uniqueUnwrapK1Pct).toBe(43.0);
   });
+
+  it("falls back to secondary RPC for eth_getLogs when primary rate-limits after dual-RPC tip agreement", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    let secondaryLogsCalls = 0;
+
+    const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
+      if (body.method === "eth_blockNumber") {
+        const block = `0x${(141_256_515).toString(16)}`;
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        if (url.includes("primary")) {
+          return new Response("rate limited", { status: 429 });
+        }
+        secondaryLogsCalls++;
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const app = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_004_000 });
+    const res = await app.fetch(new Request("https://worker.invalid/anonymity-stats"), env);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { source: string; degraded: boolean; totalEvents: number };
+    expect(json.source).toBe("live-rpc");
+    expect(json.degraded).toBe(false);
+    expect(json.totalEvents).toBe(196);
+    expect(secondaryLogsCalls).toBe(2);
+  });
 });

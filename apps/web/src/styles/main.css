@@ -1290,9 +1290,11 @@ textarea {
 
 .proof-pill-item {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 0.4rem;
+  min-width: 0;
   padding: 0.36rem 0.55rem;
   border: 1px solid var(--rule);
   border-radius: var(--radius-sm);

@@ -400,10 +400,12 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         });
       }
       const fresh = await inFlightAnonymitySync;
-      cachedAnonymityStats = fresh;
-      lastAnonymitySyncSec = nowSec();
+      if (!fresh.degraded) {
+        cachedAnonymityStats = fresh;
+        lastAnonymitySyncSec = nowSec();
+      }
       return jsonResponse(200, fresh, cors, {
-        "cache-control": ANONYMITY_CACHE_CONTROL,
+        "cache-control": fresh.degraded ? "no-store" : ANONYMITY_CACHE_CONTROL,
         "x-shhongbao-source": fresh.source,
         "x-shhongbao-address-free": "true",
       });

@@ -4,6 +4,7 @@ export const en = {
   navClaim: "Claim & Recovery",
   navVisibility: "Who Can See What",
   navEvidence: "Evidence & SDK",
+  navDemo: "Demo Video ↗",
   navGithub: "GitHub ↗",
   modeLive: "Live BSC (Permit2)",
   modeSim: "Simulated Studio",

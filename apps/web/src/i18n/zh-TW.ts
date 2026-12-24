@@ -6,6 +6,7 @@ export const zhTW: Messages = {
   navClaim: "領取與復原",
   navVisibility: "誰看得到什麼",
   navEvidence: "實鏈證據與 SDK",
+  navDemo: "示範影片 ↗",
   navGithub: "GitHub ↗",
   modeLive: "BSC 主網實鏈（Permit2）",
   modeSim: "模擬沙盒模式",

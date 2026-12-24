@@ -40,7 +40,7 @@ export const VERIFIED_MAINNET_PROOFS = [
     detail: "Zero-gas claim to BSC 0x address",
   },
   {
-    step: "4. $0 Shielded Claim",
+    step: "4. Shielded ($0)",
     hash: "0xfd9af1c3e0d6e233e1ceedf9538fd214419cc5decfb6d702495a1440e5ca6fc6",
     detail: "1→1 private Pay Address claim ($0.00 fee)",
   },

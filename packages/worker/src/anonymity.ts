@@ -246,23 +246,32 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
   let deltaUnwraps = 0;
   let deltaNonStandard = 0;
 
-  try {
-    const [wrapLogs, unwrapLogs] = await Promise.all([
+  const fetchLogsFrom = (rpcUrl: string) =>
+    Promise.all([
       rpcCall<Array<{ data?: string; topics?: string[] }>>(
         fetchFn,
-        opts.primaryRpcUrl,
+        rpcUrl,
         "eth_getLogs",
         [{ address: [...tokens], fromBlock: fromHex, toBlock: toHex, topics: [ERC20_TRANSFER_TOPIC, null, paddedForwarder] }],
         timeoutMs,
       ),
       rpcCall<Array<{ data?: string; topics?: string[] }>>(
         fetchFn,
-        opts.primaryRpcUrl,
+        rpcUrl,
         "eth_getLogs",
         [{ address: [...tokens], fromBlock: fromHex, toBlock: toHex, topics: [ERC20_TRANSFER_TOPIC, paddedForwarder, null] }],
         timeoutMs,
       ),
     ]);
+
+  try {
+    let wrapLogs: Array<{ data?: string; topics?: string[] }>;
+    let unwrapLogs: Array<{ data?: string; topics?: string[] }>;
+    try {
+      [wrapLogs, unwrapLogs] = await fetchLogsFrom(opts.primaryRpcUrl);
+    } catch {
+      [wrapLogs, unwrapLogs] = await fetchLogsFrom(opts.secondaryRpcUrl);
+    }
 
     const normTransferTopic = normalizeHex32(ERC20_TRANSFER_TOPIC);
     for (const log of wrapLogs) {

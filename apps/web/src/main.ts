@@ -153,6 +153,7 @@ function renderShell(): void {
           <a href="#/claim" class="nav-link" aria-current="${currentRoute === "claim" ? "page" : "false"}">${esc(t(locale, "navClaim"))}</a>
           <a href="#/visibility" class="nav-link" aria-current="${currentRoute === "visibility" ? "page" : "false"}">${esc(t(locale, "navVisibility"))}</a>
           <a href="#/evidence" class="nav-link" aria-current="${currentRoute === "evidence" ? "page" : "false"}">${esc(t(locale, "navEvidence"))}</a>
+          <a href="https://youtu.be/hlk9t-Od8is" class="nav-link" target="_blank" rel="noopener noreferrer">${esc(t(locale, "navDemo"))}</a>
           <a href="https://github.com/sidecoo/shhongbao" class="nav-link" target="_blank" rel="noopener noreferrer">${esc(t(locale, "navGithub"))}</a>
         </nav>
 
@@ -188,7 +189,7 @@ function renderShell(): void {
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span><strong>Shhongbao</strong> · Private Red Packets on AnomaPay (BNB Smart Chain) · Pure static build, zero external CDNs · <a href="https://github.com/sidecoo/shhongbao" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <a href="/llms.txt">llms.txt</a></span>
+        <span><strong>Shhongbao</strong> · Private Red Packets on AnomaPay (BNB Smart Chain) · Pure static build, zero external CDNs · <a href="https://youtu.be/hlk9t-Od8is" target="_blank" rel="noopener noreferrer">Demo Video ↗</a> · <a href="https://github.com/sidecoo/shhongbao" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <a href="/llms.txt">llms.txt</a></span>
         <span class="mono">PA v2.0.2: 0x96F77C…053b · Core Mutation: 97.87% · BSC Mainnet Settled</span>
       </div>
     </footer>
