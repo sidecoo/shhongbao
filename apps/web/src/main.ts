@@ -129,7 +129,7 @@ function renderShell(): void {
   if (!app) return;
 
   document.title = ROUTE_TITLES[currentRoute];
-  const isLive = engine.config.mode === "live";
+  const isLive = booted ? engine.config.mode === "live" : true;
 
   app.innerHTML = `
     <header class="site-header">
@@ -323,6 +323,8 @@ async function boot(): Promise<void> {
   renderShell();
   try {
     await engine.init();
+    // Default the production web app directly into Live BSC Mainnet mode (never stale Simulated Studio).
+    engine.config.mode = initial.capturedFragment && !initial.isCompactLive ? "simulated" : "live";
     booted = true;
     if (initial.capturedFragment) {
       await inspectCapturedFragment(initial.capturedFragment, Boolean(initial.isCompactLive));

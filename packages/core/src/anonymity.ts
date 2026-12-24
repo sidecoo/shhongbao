@@ -43,6 +43,56 @@ export interface AnonymityStatsSnapshot {
   mostCrowdedK: number;
   buckets: AnonymityBucketCount[];
   note: string;
+  /** Optional v4 metadata: verified historical BSC Forwarder baseline tip block merged below the live delta. */
+  historicalBaselineToBlock?: number;
+  /** Optional v4 metadata: first BSC block scanned by the live incremental RPC delta above the historical baseline. */
+  liveDeltaFromBlock?: number;
+  /** Optional v4 metadata: count of live Forwarder transfers observed in the incremental delta window. */
+  liveDeltaEvents?: number;
+  /** Optional v4 metadata: measured percentage of historical BSC USDT/USDC unwraps with unique exact amount (k = 1). */
+  uniqueUnwrapK1Pct?: number;
+}
+
+/**
+ * Verified address-free historical BSC Mainnet AnomaPay Forwarder (`0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607`)
+ * USDT/USDC denomination baseline across BSC blocks 134,522,124 -> 141,256,451 (196 real wraps/unwraps, 0 user addresses).
+ * Standard buckets include exact denominations, the +0.05 wrap buffer, and fee-netted unwraps within <= 0.025 USDT/USDC.
+ */
+export const HISTORICAL_BSC_FORWARDER_SNAPSHOT = Object.freeze({
+  capturedAt: "2026-12-24",
+  chainId: 56 as const,
+  forwarder: LIVE_BSC_PINS.forwarder,
+  fromBlock: 134_522_124,
+  toBlock: 141_256_451,
+  totalWraps: 75,
+  totalUnwraps: 121,
+  totalEvents: 196,
+  nonStandardEvents: 118,
+  uniqueUnwrapK1Count: 52,
+  uniqueUnwrapK1Pct: 43.0,
+  buckets: Object.freeze([
+    { bucket: "0.50", amountWei: "500000000000000000", wrapCount: 2, unwrapCount: 3, k: 5 },
+    { bucket: "1.00", amountWei: "1000000000000000000", wrapCount: 18, unwrapCount: 39, k: 57 },
+    { bucket: "2.00", amountWei: "2000000000000000000", wrapCount: 2, unwrapCount: 7, k: 9 },
+    { bucket: "5.00", amountWei: "5000000000000000000", wrapCount: 0, unwrapCount: 6, k: 6 },
+    { bucket: "10.00", amountWei: "10000000000000000000", wrapCount: 1, unwrapCount: 0, k: 1 },
+    { bucket: "20.00", amountWei: "20000000000000000000", wrapCount: 0, unwrapCount: 0, k: 0 },
+  ] as readonly AnonymityBucketCount[]),
+});
+
+export interface PreClaimCheckItem {
+  id: "destination" | "amount" | "timing" | "reuse";
+  status: "good" | "caution" | "warn";
+  title: string;
+  detail: string;
+}
+
+export interface PreClaimPrivacyGuidance {
+  overallLevel: "good" | "caution" | "warn";
+  headline: string;
+  summary: string;
+  suggestedDelayLabel: string;
+  checks: PreClaimCheckItem[];
 }
 
 export type KAnonymityRisk = "high" | "medium" | "good" | "unknown";
@@ -77,11 +127,18 @@ const BUCKET_WEI_MAP: readonly { bucket: StandardBucketLabel; wei: bigint }[] = 
  * Returns `null` when the amount is unique/non-standard (outside exact standard buckets and outside
  * the uniform +0.05 wrap buffer of any standard bucket).
  */
-export function matchStandardBucket(amountWei: bigint, wrapBufferWei = 50_000_000_000_000_000n): StandardBucketLabel | null {
+export function matchStandardBucket(
+  amountWei: bigint,
+  wrapBufferWei = 50_000_000_000_000_000n,
+  unwrapFeeBandWei = 0n,
+): StandardBucketLabel | null {
   if (amountWei <= 0n) return null;
   for (const entry of BUCKET_WEI_MAP) {
     if (amountWei === entry.wei) return entry.bucket;
     if (wrapBufferWei > 0n && amountWei === entry.wei + wrapBufferWei) return entry.bucket;
+    if (unwrapFeeBandWei > 0n && amountWei >= entry.wei - unwrapFeeBandWei && amountWei < entry.wei) {
+      return entry.bucket;
+    }
   }
   return null;
 }
@@ -238,6 +295,111 @@ export function recommendClaimDelaySeconds(randomUnit?: () => number): number {
   const u = randomUnit ? randomUnit() : Math.random();
   const clamped = Number.isFinite(u) ? Math.min(1, Math.max(0, u)) : 0.5;
   return Math.round(minSec + clamped * (maxSec - minSec));
+}
+
+/**
+ * Plain-language pre-claim privacy guidance for recipients choosing between
+ * Shielded In-Pool Claim ($0 fee) and Zero-Gas EVM Unwrap (public BscScan exit).
+ */
+export function evaluatePreClaimPrivacyGuidance(args: {
+  amountWei: bigint;
+  tokenSymbol: "USDT" | "USDC";
+  mode: "shielded" | "unwrap";
+  stats: AnonymityStatsSnapshot;
+  minutesSincePacketCreated?: number;
+}): PreClaimPrivacyGuidance {
+  const { amountWei, tokenSymbol, mode, stats, minutesSincePacketCreated } = args;
+  const formatted = formatUnits(amountWei, LIVE_DECIMALS);
+  const effectiveBuckets =
+    stats.source === "live-rpc" && !stats.degraded ? stats.buckets : HISTORICAL_BSC_FORWARDER_SNAPSHOT.buckets;
+  const matched = matchStandardBucket(amountWei, 50_000_000_000_000_000n, 25_000_000_000_000_000n);
+  const bucketRow = matched ? effectiveBuckets.find(b => b.bucket === matched) : undefined;
+  const crowded = pickMostCrowdedBucket(effectiveBuckets);
+  const k1Pct = stats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct;
+
+  if (mode === "shielded") {
+    return {
+      overallLevel: "good",
+      headline: "Best privacy: stays inside AnomaPay ($0.00 fee)",
+      summary: `Claiming ${formatted} ${tokenSymbol} to a Pay Address or instant Browser Shielded Note publishes zero addresses and zero amounts on BscScan.`,
+      suggestedDelayLabel: "No delay needed for shielded claims",
+      checks: [
+        {
+          id: "destination",
+          status: "good",
+          title: "Zero public exit on BscScan",
+          detail: "Your wallet address never appears on BSC, and the transfer fee is $0.00.",
+        },
+        {
+          id: "amount",
+          status: "good",
+          title: "Amount stays encrypted in the pool",
+          detail: `Even if ${formatted} ${tokenSymbol} is a rare amount, observers on BscScan cannot see it while it remains shielded.`,
+        },
+        {
+          id: "timing",
+          status: "good",
+          title: "Optional: wait before any future unwrap",
+          detail: "Whenever you later withdraw to a public 0x address, wait and withdraw a common amount (like 1.00 USDT) to avoid standing out.",
+        },
+      ],
+    };
+  }
+
+  const checks: PreClaimCheckItem[] = [];
+  checks.push({
+    id: "destination",
+    status: "warn",
+    title: "Public withdrawal visible on BscScan",
+    detail: "Unwrapping sends standard BEP-20 tokens to your 0x address publicly. Switch to Shielded Claim above to stay private for $0 fee.",
+  });
+
+  if (matched && bucketRow && bucketRow.k >= 5) {
+    checks.push({
+      id: "amount",
+      status: "good",
+      title: `Common amount bucket (${matched} ${tokenSymbol} · k = ${bucketRow.k})`,
+      detail: `Matches ${bucketRow.k} real BSC AnomaPay transfers in this bucket, avoiding the ${k1Pct.toFixed(0)}% of historical withdrawals that stand out alone (k = 1).`,
+    });
+  } else {
+    checks.push({
+      id: "amount",
+      status: "warn",
+      title: `Rare exit amount (${formatted} ${tokenSymbol}) risks k = 1`,
+      detail: crowded
+        ? `${k1Pct.toFixed(0)}% of historical BSC AnomaPay withdrawals use unique amounts that link back to a single deposit. Most common bucket is ${crowded.bucket} ${tokenSymbol} (k = ${crowded.k}); consider claiming shielded ($0) instead.`
+        : `${formatted} ${tokenSymbol} is uncommon on BSC AnomaPay. Consider claiming shielded ($0) instead of unwrapping a unique amount.`,
+    });
+  }
+
+  const isTooFast = minutesSincePacketCreated !== undefined && minutesSincePacketCreated < 60;
+  checks.push({
+    id: "timing",
+    status: isTooFast ? "warn" : "caution",
+    title: isTooFast ? "Packet was just created — wait before withdrawing" : "Add a random wait before withdrawing",
+    detail: isTooFast
+      ? "Unwrapping within minutes of the sender's deposit makes timing linkability easy on BSC. Wait at least 15–30 minutes (or claim shielded now for $0)."
+      : "Use the random delay helper (5–30 min) or claim shielded now and unwrap later so deposit and exit timestamps do not line up.",
+  });
+
+  checks.push({
+    id: "reuse",
+    status: "caution",
+    title: "Use a fresh BSC address (never the sender's)",
+    detail: "Withdrawing back to the sender's wallet or a reused gas-funder address directly links the red packet on-chain.",
+  });
+
+  const hasWarn = checks.some(c => c.status === "warn");
+  return {
+    overallLevel: hasWarn ? "warn" : "caution",
+    headline:
+      matched && bucketRow && bucketRow.k >= 5
+        ? `Public unwrap: standard ${matched} ${tokenSymbol} bucket, wait before exiting`
+        : "Public unwrap warning: rare amount can collapse privacy to k = 1",
+    summary: `Unwrapping ${formatted} ${tokenSymbol} publishes your 0x address and net amount on BscScan. Staying shielded costs $0 and avoids exit linkability.`,
+    suggestedDelayLabel: "Wait 5–30 min (or claim shielded for $0)",
+    checks,
+  };
 }
 
 /** Academic literature & formal protocol references backing Shhongbao's threat model and edge defenses. */

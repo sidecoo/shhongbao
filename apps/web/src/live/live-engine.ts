@@ -31,6 +31,7 @@ import {
   buildPermit2TypedData,
   bytesToBigIntBE,
   decodeCompactFragment,
+  decryptLiveRecoveryPack,
   deterministicRandSeed,
   draftLiveWrap,
   encodeCompactFragment,
@@ -39,6 +40,7 @@ import {
   formatUnits,
   fromHexStr,
   inspectPayAddress,
+  isEncryptedRecoveryPack,
   isPauseError,
   isScreeningError,
   normalizeStrictEvmAddress,
@@ -1065,13 +1067,29 @@ export async function claimLiveShare(args: {
 export async function reclaimLiveFromPack(args: {
   recoveryJson: string;
   destEvmAddress: string;
+  backupPassphrase?: string;
   workerUrl?: string;
   backendUrl?: string;
   onProgress?: (stage: string) => void;
 }): Promise<{ reclaimed: number; skippedClaimed: number; failed: number; totalNetUnits: bigint; txHashes: string[]; tokenSymbol: "USDT" | "USDC" }> {
+  let rawPackJson = args.recoveryJson;
+  if (isEncryptedRecoveryPack(rawPackJson)) {
+    const pw = args.backupPassphrase?.trim();
+    if (!pw) {
+      throw new Error("This .shhongbao recovery file is AES-256-GCM encrypted. Enter the backup passphrase to unlock it.");
+    }
+    try {
+      rawPackJson = decryptLiveRecoveryPack(rawPackJson, pw);
+    } catch (err) {
+      if (err instanceof Error && err.message === "WRONG_PASSPHRASE") {
+        throw new Error("Incorrect backup passphrase — could not decrypt .shhongbao recovery file.");
+      }
+      throw err;
+    }
+  }
   let pack: LiveRecoveryPackV2;
   try {
-    pack = JSON.parse(args.recoveryJson) as LiveRecoveryPackV2;
+    pack = JSON.parse(rawPackJson) as LiveRecoveryPackV2;
     if (
       pack?.v !== 2 ||
       pack.kind !== "shhongbao-live-recovery" ||

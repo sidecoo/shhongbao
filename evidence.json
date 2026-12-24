@@ -70,8 +70,8 @@
   {
     "kind": "test",
     "ref": "packages/core/test/",
-    "what": "Unit, property (fast-check), frozen vectors, v2 Permit2 + 18-decimal units + pinned feePublicKeys + hard fee caps + deterministic randSeed + strict EIP-55 + compact #v2./#v2p. fragments + v3 Forwarder k-anonymity radar & STARK/academic metadata + red-team regressions (186 tests passed)",
-    "at": "2026-12-23T16:12:00Z"
+    "what": "Unit, property (fast-check), frozen vectors, v2 Permit2 + 18-decimal units + pinned feePublicKeys + hard fee caps + deterministic randSeed + strict EIP-55 + compact #v2./#v2p. fragments + v3/v4 historical BSC Forwarder k-anonymity radar, plain-language pre-claim guidance, AES-256-GCM .shhongbao encrypted backups & STARK/academic metadata + red-team regressions (191 tests passed)",
+    "at": "2026-12-24T17:35:00Z"
   },
   {
     "kind": "test",
@@ -100,14 +100,14 @@
   {
     "kind": "test",
     "ref": "packages/worker/test/worker.test.ts",
-    "what": "Cloudflare Worker write-once encrypted manifest store with 30-day TTL, per-IP rate limit, Bearer/HMAC gate, 60s cache TTL, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, disabled per-share lookup (410), and address-free GET /anonymity-stats Forwarder histogram (11 tests passed)",
-    "at": "2026-12-23T16:12:00Z"
+    "what": "Cloudflare Worker write-once encrypted manifest store with 30-day TTL, per-IP rate limit, Bearer/HMAC gate, 60s cache TTL, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, disabled per-share lookup (410), and address-free GET /anonymity-stats merging verified BSC Forwarder history (196 transfers) + live dual-RPC delta (12 tests passed)",
+    "at": "2026-12-24T17:35:00Z"
   },
   {
     "kind": "test",
     "ref": "apps/web/test/",
-    "what": "Static frontend unit, security, Live v2/v3 Permit2 lock & crash-recovery state machine, 18-decimal precision isolation guard, 100% EN/zh-TW i18n parity, strict CSP + _headers (with Galileo v2 opt-in), zero-tracking offline SVG share card, Worker k-anonymity radar, opt-in Galileo v2 scan, and simulated studio regressions (26 tests passed)",
-    "at": "2026-12-23T16:12:00Z"
+    "what": "Static frontend unit, security, Live v2/v3/v4 consumer 10-second zero-wallet hero + 6 mainnet proofs, Permit2 lock & crash-recovery state machine, 18-decimal precision isolation guard, 100% EN/zh-TW i18n parity, strict CSP + _headers (with Galileo v2 opt-in), zero-tracking offline SVG share card, Worker historical+delta k-anonymity radar, opt-in Galileo v2 scan, and simulated studio regressions (27 tests passed)",
+    "at": "2026-12-24T17:35:00Z"
   },
   {
     "kind": "benchmark",

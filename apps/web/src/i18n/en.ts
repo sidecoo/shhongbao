@@ -9,9 +9,9 @@ export const en = {
   modeSim: "Simulated Studio",
   settingsBtn: "Settings",
   ribbonLive:
-    "Live BSC Mainnet (Permit2 Beta): Direct zero-credential settlement via pay.v2.prod.heliax.app (v2.8.0) and ProtocolAdapter v2.0.2. Compact links live entirely in the URL #fragment; nullifiers sync from our own Worker snapshot.",
+    "Live on BSC Mainnet · 6 Verified Settlements · Zero Custom Contracts · Try the 10-second sample below with no wallet.",
   ribbonSim:
-    "Simulated Studio Active: Running real @anomaorg/anoma-app-sdk@2.0.1 WASM, AES-GCM & HKDF crypto, and Worker verification locally with 0 funds required. Switch to Live BSC Mainnet (Permit2) at any time.",
+    "Offline Sandbox Active: Local @anomaorg/anoma-app-sdk@2.0.1 WASM simulation (0 funds needed). Switch back to Live BSC Mainnet anytime.",
   settingsTitle: "Execution Mode & Endpoints",
   settingsModeLabel: "Execution Mode",
   settingsModeLive: "Live BSC Mainnet (Permit2 Beta · Real USDT/USDC · 18 decimals)",
@@ -91,6 +91,43 @@ export const en = {
   liveInboxConsent: "I understand first scan permanently registers my discovery key on Galileo v2 (POST /add_key), allowing Galileo to correlate future incoming notes along with my IP and query timestamps (it CANNOT read amounts or spend funds).",
   liveInboxScanBtn: "Scan Galileo v2 Inbox Balance",
   liveDelayBtn: "Suggest Random Claim Delay (5–30 min)",
+
+  // v4 Consumer Hero, Historical Radar, Pre-Claim Guidance & Encrypted .shhongbao Backup
+  heroEyebrow: "Private Red Packets on BNB Smart Chain · Powered by AnomaPay",
+  heroHeading: "Send Crypto Red Packets Without Exposing Your Friends on BscScan",
+  heroLead:
+    "Share one chat link. Recipients claim USDT or USDC with zero prior wallet and zero BNB gas — while amounts, recipient addresses, and who claimed what stay hidden inside AnomaPay.",
+  heroDemoBadge: "Interactive Demo · No Wallet Needed",
+  heroSampleGreeting: "Happy Year of the Horse — Private Gift",
+  heroSampleSub: "4 hidden shares · Claim with $0 gas · See how recipients experience Shhongbao in 10 seconds.",
+  heroOpenBtn: "Open Sample Red Packet",
+  heroSampleFoot: "Demo only — zero wallet popup, zero mainnet spend. Real BSC Mainnet proofs are linked right beside this card.",
+  heroOpenedTitle: "Envelope Opened (4 Shielded Shares)",
+  heroOpenedLead: "Choose how a recipient claims Share #1 (1.00 USDT) and compare privacy before confirming:",
+  heroModeShielded: "Stay Shielded ($0.00 Fee)",
+  heroModeUnwrap: "Unwrap to 0x (Public Exit)",
+  heroClaimShieldedBtn: "Claim 1.00 USDT Privately ($0 Gas)",
+  heroClaimUnwrapBtn: "Simulate Public 0x Unwrap",
+  heroReplayBtn: "Replay Demo",
+  heroJumpSendBtn: "Send a Real BSC Packet ↓",
+  heroClaimedBadge: "Demo Claim Complete",
+  heroClaimedShieldedTitle: "Claimed 1.00 USDT Privately!",
+  heroClaimedUnwrapTitle: "Simulated Public Unwrap to 0x",
+  heroClaimedShieldedBody:
+    "In Live mode, AnomaPay settles this 1→1 shielded claim for $0.00 fee and 0 BNB gas — publishing zero recipient addresses and zero amounts on BscScan (just like verified mainnet tx 0xfd9af1c3…).",
+  heroClaimedUnwrapBody:
+    "Gasless unwrap deducts ~0.014 USDT from the share (0 BNB needed), but publishes the destination 0x address and amount on BscScan. Staying shielded avoids exit linkability.",
+  heroCompareTitle: "What BscScan Sees vs. What Shhongbao Shields",
+  heroProofsTitle: "6 Verified BSC Mainnet Transactions (Live Proof)",
+  heroTechSummary: "Technical & Mainnet Proof (ProtocolAdapter v2.0.2 · Galileo v2 PR #90)",
+  liveGuardsSummary: "Under the Hood: Pre-Sign Cryptographic Safety Guards",
+  liveCardSummary: "Optional: Zero-Tracking Offline Red Packet Share Card (SVG / PNG)",
+  liveGalileoSummary: "Advanced Opt-In: Scan Historical Shielded Balance via Galileo v2 (PR #90)",
+  liveBackupPwLabel: "Optional Backup Password (AES-256-GCM .shhongbao file)",
+  liveBackupPwPlaceholder: "Leave blank for plain JSON, or enter ≥4 chars to encrypt",
+  liveDownloadEncBtn: "Download Encrypted .shhongbao Backup",
+  liveReclaimPwLabel: "Backup Password (only needed if pasting an encrypted .shhongbao file)",
+  preClaimGuideTitle: "Plain-Language Privacy Check Before Claiming",
 } as const;
 
 export type MessageKey = keyof typeof en;

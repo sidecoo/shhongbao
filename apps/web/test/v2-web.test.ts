@@ -20,7 +20,12 @@ import {
 } from "../src/live/live-engine.js";
 import { renderOfflineRedPacketSvg } from "../src/live/share-card.js";
 import { extractCompactFromInput } from "../src/views/live-claim.js";
-import { initSdkNode } from "@anomapay/core";
+import {
+  VERIFIED_MAINNET_PROOFS,
+  createInitialSampleHeroState,
+  renderSampleHeroHtml,
+} from "../src/views/sample-hero.js";
+import { buildFallbackAnonymitySnapshot, initSdkNode } from "@anomapay/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LIVE_DIR = path.resolve(__dirname, "../src/live");
@@ -339,5 +344,25 @@ describe("v3 A1/A2/A3 frontend guards: offline share card, Worker anonymity stat
         fetchFn: corruptBscFetch,
       }),
     ).rejects.toThrow();
+  });
+
+  it("v4 consumer hero: renders zero-wallet sample demo alongside all 6 verified BSC mainnet txs, and main.ts defaults to live mode", () => {
+    const sealedHtml = renderSampleHeroHtml(createInitialSampleHeroState(), "en", buildFallbackAnonymitySnapshot());
+    expect(sealedHtml).toContain("Open Sample Red Packet");
+    expect(sealedHtml).toContain("Interactive Demo");
+    expect(sealedHtml).toContain("What BscScan Sees vs. What Shhongbao Shields");
+    expect(VERIFIED_MAINNET_PROOFS).toHaveLength(6);
+    for (const proof of VERIFIED_MAINNET_PROOFS) {
+      expect(sealedHtml).toContain(proof.hash);
+    }
+
+    const openedState = { ...createInitialSampleHeroState(), step: "opened" as const, demoClaimMode: "unwrap" as const };
+    const openedHtml = renderSampleHeroHtml(openedState, "en", buildFallbackAnonymitySnapshot());
+    expect(openedHtml).toContain("Simulate Public 0x Unwrap");
+    expect(openedHtml).toContain("Public unwrap");
+
+    // Ensure main.ts boots directly into live BSC mode (never stale Simulated Studio)
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+    expect(mainSrc).toContain('const isLive = booted ? engine.config.mode === "live" : true;');
   });
 });

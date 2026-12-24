@@ -2,12 +2,18 @@
 
 **One sender, many claimers — amounts, sender-to-claimer graph, and who claimed what stay inside AnomaPay's shielded pool on BNB Smart Chain.** Recipients open a zero-backend chat link (`#/c#v2.<payload>` or passphrase-locked `#/c#v2p.<payload>`) and claim with **zero prior wallet and zero BNB gas** (`$0.00` fee for shielded Pay Address claims, or gasless fee-from-share for EVM Unwrap claims).
 
-- **Live Web App:** https://shhongbao.sidecoo.com (EN / 繁體中文)
+- **Live Web App:** https://shhongbao.sidecoo.com (EN / 繁體中文 · **10-Second Zero-Wallet Sample Demo** right above the fold)
 - **Source Repository:** https://github.com/sidecoo/shhongbao
-- **Live Nullifier Snapshot Worker:** `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health`
+- **Live Nullifier & Historical+Delta k-Anonymity Worker:** `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health` · [`/anonymity-stats`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/anonymity-stats)
 - **Track:** AnomaPay — *Onchain Privacy Made Easy* (BNB Chain Privacy Hackathon)
 
-> **Live BSC Mainnet Status (v3):** Shhongbao v3 runs **live on BNB Smart Chain Mainnet (chainId 56)** directly against AnomaPay's official zero-credential Permit2 Beta API (`https://pay.v2.prod.heliax.app` — paths `/configuration/all`, `/transactions/:network/estimate-fee`, `/transactions/:network`, `/transactions/:requestId`; `WIRE_FORMAT_CONFIRMED = true`) with **6 verified mainnet settlements** recorded below and in [`evidence.json`](evidence.json), aligned with Heliax's official 2026-12-22 [`anoma/anoma-app-sdk#90`](https://github.com/anoma/anoma-app-sdk/pull/90) Galileo v2 Indexer contract (`https://galileo.v2.prod.heliax.app`, `x-discovery-key` header + `401 → POST /add_key`). An offline **Simulated Studio** (`@anomapay/mock-backend`) remains one click away in the top bar for instant zero-cost walkthroughs without connecting a wallet.
+> **One-Minute Judge Path (Zero Wallet Required):**
+> 1. **Open [shhongbao.sidecoo.com](https://shhongbao.sidecoo.com/)** → click **"Open Sample Red Packet"** in the hero to experience a recipient's `$0` gas private claim in 10 seconds and compare **Shielded ($0.00 fee)** vs. **Public 0x Unwrap** side by side.
+> 2. **Inspect any of the 6 real BSC Mainnet settlements** linked directly beside the hero card (Wrap, `1→3` Shielded Split, Zero-Gas Unwrap Claim, `$0.00` Shielded Claim, Recipient Re-Spend, and Sender Reclaim — zero custom contracts).
+> 3. **Check live address-free k-anonymity buckets** at [`/anonymity-stats`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/anonymity-stats) (verified BSC Forwarder history of 196 real USDT/USDC transfers + live dual-RPC incremental delta) and open **Who Can See What** (`#/visibility`).
+> 4. **Verify locally in one command:** `npm ci && npm run typecheck && npm test` (**306/306 tests across 7 workspaces**, automated via `.github/workflows/ci.yml`).
+
+> **Live BSC Mainnet Status (v4):** Shhongbao runs **live on BNB Smart Chain Mainnet (chainId 56)** directly against AnomaPay's official zero-credential Permit2 Beta API (`https://pay.v2.prod.heliax.app` — paths `/configuration/all`, `/transactions/:network/estimate-fee`, `/transactions/:network`, `/transactions/:requestId`; `WIRE_FORMAT_CONFIRMED = true`) with **6 verified mainnet settlements** recorded below and in [`evidence.json`](evidence.json), aligned with Heliax's official 2026-12-22 [`anoma/anoma-app-sdk#90`](https://github.com/anoma/anoma-app-sdk/pull/90) Galileo v2 Indexer contract (`https://galileo.v2.prod.heliax.app`, `x-discovery-key` header + `401 → POST /add_key`). Optional **AES-256-GCM `.shhongbao`** encrypted backups protect recovery seeds at rest, and an offline **Simulated Studio** (`@anomapay/mock-backend`) remains one click away in the top bar.
 
 ---
 
@@ -57,8 +63,10 @@ Shhongbao builds directly on the **AnomaPay Resource Machine** (`@anomaorg/anoma
 - **Dual-Mode Inbox (`PR #90` Galileo v2 Alignment vs. Zero-Leak Worker Snapshot):**
   - **Default (Zero-Leak):** Claim Desk downloads the shared rolling 1,000-block snapshot via our self-hosted Worker (`GET /nullifiers`, dual-RPC fail-closed tip agreement, 15-block lag; `POST /nullifiers/check` permanently disabled with `410 Gone`) — zero discovery keys sent and zero per-share query leaks.
   - **Opt-In Galileo v2 Balance Scan (`anoma/anoma-app-sdk#90`):** Users who want to inspect their historical BSC shielded balance can explicitly opt in to query `https://galileo.v2.prod.heliax.app` via `GET /tags` with the `x-discovery-key` HTTP header (auto-registering permanently via `POST /add_key` on first `401`, filtered strictly to `chain === 56`, fail-closed on decryption or nullifier-query errors, with full secret redaction and explicit disclosure that Galileo can correlate future incoming notes along with IP/timing while remaining unable to read amounts or spend funds).
-- **Live Address-Free Forwarder k-Anonymity Radar (`GET /anonymity-stats`):**
-  - Our Worker aggregates public `anomapay-erc20-forwarder` (`0x4902fDf8…`) USDT/USDC wrap/unwrap amount buckets over the trailing confirmed 1,000-block BSC window (dual-RPC tip-height agreement + primary `eth_getLogs`, single-flight coalescing, 60s cache) — stripping every user address and tx hash, and failing closed to `source: "unavailable"` with zero fabricated counts whenever RPCs are offline or diverged. When live data is healthy, the Send Desk scores the proposed amount's `k`-anonymity in real time and offers a one-click **Apply Most Crowded Standard Bucket** button.
+- **Historical Snapshot + Live Delta Forwarder k-Anonymity Radar (`GET /anonymity-stats`) & Pre-Claim Guidance:**
+  - Our Worker combines a verified address-free BSC Mainnet `anomapay-erc20-forwarder` (`0x4902fDf8…`) historical USDT/USDC histogram (blocks `134,522,124–141,256,451`, **196 real wraps/unwraps**, revealing that **43.0%** of historical unwraps use unique `k=1` amounts while `1.00 USDT` is the most crowded bucket at `k=57`) with a live incremental dual-RPC delta scan above the baseline (60s cache, fail-closed `unavailable` with zero fabricated counts on RPC divergence). Both Send Desk and Claim Desk show plain-language privacy guidance recommending common buckets, waiting before public exit, and preferring `$0`-fee shielded Pay Address claims.
+- **Optional AES-256-GCM Encrypted `.shhongbao` Recovery Backups:**
+  - Live Recovery Packs can be exported either as standard JSON or encrypted locally via `scrypt` + `AES-256-GCM` into a portable `.shhongbao` file (unlockable directly in Claim & Recovery).
 - **Zero-Key Agent MCP (`@shhongbao/mcp`):**
   - Local JSON-RPC 2.0 MCP server (`packages/mcp`) with 4 tools (`shhongbao_check_anonymity_buckets`, `shhongbao_plan_packet`, `shhongbao_verify_pay_address`, `shhongbao_verify_receipt_and_recovery`), per-packet caps + caller-reported stateless daily budget checks, strict schema allowlists (`additionalProperties: false`), and a fail-closed zero-key / anti-injection guard that strictly rejects camelCase/snake_case secret fields, unallowlisted 64-hex keys, raw seeds, mnemonics, and bearer `#v2.` links without echoing them.
 - **Upstream SDK Contribution (`#88` → Heliax Official `PR #90`):**
@@ -110,14 +118,14 @@ Full 12-fact × 6-actor matrix: [`THREAT-MODEL.md`](THREAT-MODEL.md), machine-re
 
 | Workspace | Purpose | Tests |
 |---|---|---:|
-| [`packages/core`](packages/core) | Frozen HKDF-SHA256 derivation & vectors, Live v2 Permit2 EIP-712 + independent `labelRef`/`valueRef` verification, pinned `feePublicKeys` + hard fee caps, deterministic `randSeed`, 18-decimal `units.ts`, PA v2.0.2 pause/pin checks, compact `#v2.`/`#v2p.` fragments (`scrypt`), `10+10` Pay Address fingerprint, `{4,8,16,32}` padding, 11-check `validateManifestShares`, `RecoveryPack`, BSC 15-block settlement, Forwarder k-anonymity radar & STARK/academic metadata | **186 passed** · **Stryker audited** |
+| [`packages/core`](packages/core) | Frozen HKDF-SHA256 derivation & vectors, Live v2 Permit2 EIP-712 + independent `labelRef`/`valueRef` verification, pinned `feePublicKeys` + hard fee caps, deterministic `randSeed`, 18-decimal `units.ts`, PA v2.0.2 pause/pin checks, compact `#v2.`/`#v2p.` fragments (`scrypt`), AES-256-GCM `.shhongbao` encrypted backups, `10+10` Pay Address fingerprint, `{4,8,16,32}` padding, 11-check `validateManifestShares`, `RecoveryPack`, BSC 15-block settlement, historical BSC Forwarder k-anonymity radar, plain-language pre-claim guidance & STARK/academic metadata | **191 passed** · **Stryker audited** |
 | [`packages/api`](packages/api) | AnomaPay 2.0 v1 & v2 (`pay.v2.prod.heliax.app`) ordered `resources[]` HTTP client, **Galileo v2 (`galileo.v2.prod.heliax.app`, `PR #90`) `x-discovery-key` header + `401 → POST /add_key` auto-retry** (with v1 backward-compat), live `estimate-fee` & `/status` parser, discovery private-key & credential redaction | **34 passed** |
 | [`packages/mcp`](packages/mcp) | Strictly zero-key JSON-RPC 2.0 Agent MCP (`@shhongbao/mcp`): k-anonymity bucket radar, budget-capped packet planner, SDK Pay Address verifier, offline receipt & redacted recovery auditor, fail-closed anti-injection / zero-secret guards | **6 passed** |
 | [`packages/mock-backend`](packages/mock-backend) | Browser- & Node-compatible simulated transfer backend + dual v1/v2 indexer using real SDK commitment/nullifier checks and fault injection | **22 passed** (simulated) |
 | [`packages/e2e`](packages/e2e) | Full client orchestration: group packet, race collision, unknown-outcome intent journal, cleared-browser recovery, dedicated links, 15-block BSC settlement gate | **14 passed** (simulated) |
-| [`packages/worker`](packages/worker) | Deployed Cloudflare Worker (`wrangler.toml`, pure Fetch + Web Crypto, zero-KV stateless fallback + cron): write-once manifest store, mandatory `ActionExecuted` topic0, 15-block lag, fail-closed dual-RPC tip-height agreement, `POST /nullifiers/check` disabled (`410`), and address-free **`GET /anonymity-stats`** Forwarder k-anonymity histogram with 60s cache & fail-closed fallback | **11 passed** (deployed live) |
-| [`apps/web`](apps/web) | Pure static Vite + TypeScript frontend (zero external CDNs, strict `connect-src` CSP, `_headers` with `frame-ancestors 'none'`, `/llms.txt`, EN / 繁體中文): Live BSC Mainnet Send & Claim Desks, Live Forwarder k-Anonymity Radar, Offline SVG/Canvas PNG Share Cards, Dual-Mode Worker vs. Opt-In Galileo v2 Inbox, STARK-to-Groth16 Verifier & Academic Visibility Lab, Evidence & SDK Patch page | **26 passed** |
-| **Total** | **7 workspaces** | **299 / 299 passed** |
+| [`packages/worker`](packages/worker) | Deployed Cloudflare Worker (`wrangler.toml`, pure Fetch + Web Crypto, zero-KV stateless fallback + cron): write-once manifest store, mandatory `ActionExecuted` topic0, 15-block lag, fail-closed dual-RPC tip-height agreement, `POST /nullifiers/check` disabled (`410`), and address-free **`GET /anonymity-stats`** merging verified BSC Forwarder history (196 transfers) + live incremental dual-RPC delta with 60s cache & fail-closed fallback | **12 passed** (deployed live) |
+| [`apps/web`](apps/web) | Pure static Vite + TypeScript frontend (zero external CDNs, strict `connect-src` CSP, `_headers` with `frame-ancestors 'none'`, `/llms.txt`, EN / 繁體中文): **10-Second Zero-Wallet Sample Red Packet Hero** + BscScan vs. Shhongbao side-by-side card + 6 live BSC proofs, collapsible `<details>` technical drawers, Live BSC Mainnet Send & Claim Desks with plain-language pre-claim guidance & encrypted `.shhongbao` backups, Offline SVG/Canvas PNG Share Cards, Dual-Mode Worker vs. Opt-In Galileo v2 Inbox, Visibility Lab & Evidence page | **27 passed** |
+| **Total** | **7 workspaces** (automated in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)) | **306 / 306 passed** |
 
 ### Key Evidence & Technical Documents
 - **Machine-Readable Evidence Registry (with all 6 Live BSC Mainnet Txs):** [`evidence.json`](evidence.json)
@@ -146,7 +154,7 @@ npm install
 # Strict TypeScript check across all 7 workspaces
 npm run typecheck
 
-# Full automated test suite (299/299 tests)
+# Full automated test suite (306/306 tests)
 npm test
 
 # Pure static production bundle for Cloudflare Pages (outputs apps/web/dist/ + _headers + llms.txt)

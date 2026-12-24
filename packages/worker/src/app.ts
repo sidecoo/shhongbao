@@ -202,6 +202,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
       const snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
       return jsonResponse(200, {
         ok: true,
+        version: "4.0.0",
         service: "shhongbao-worker",
         logsRequests: false,
         chainId,

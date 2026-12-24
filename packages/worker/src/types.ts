@@ -92,6 +92,10 @@ export interface AnonymityStatsSnapshot {
   mostCrowdedK: number;
   buckets: AnonymityBucketCount[];
   note: string;
+  historicalBaselineToBlock?: number;
+  liveDeltaFromBlock?: number;
+  liveDeltaEvents?: number;
+  uniqueUnwrapK1Pct?: number;
 }
 
 export type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;

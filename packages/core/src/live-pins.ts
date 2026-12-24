@@ -103,11 +103,11 @@ export const LIVE_PERMIT_TTL_SECONDS = 30 * 60;
 
 /** Build-time snapshot of BSC AnomaPay V2 anonymity set (avoids runtime IP leak to third-party explorers). */
 export const ANONYMITY_SET_SNAPSHOT = Object.freeze({
-  capturedAt: "2026-12-19",
-  source: "Gnoma Explorer (exploreanoma.com/api/v2/overview) build-time snapshot",
-  totalProtocolTxs: 531,
-  totalShieldedTags: 1983,
-  recent24hTxs: 19,
+  capturedAt: "2026-12-24",
+  source: "Gnoma Explorer (exploreanoma.com/api/v2/overview) BSC Mainnet chainId 56 snapshot",
+  totalProtocolTxs: 602,
+  totalShieldedTags: 2356,
+  recent24hTxs: 10,
   measuredSplitFeeUsdt: {
     tier4: "0.0144",
     tier8: "0.0175",

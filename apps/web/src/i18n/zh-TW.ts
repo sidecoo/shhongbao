@@ -11,9 +11,9 @@ export const zhTW: Messages = {
   modeSim: "模擬沙盒模式",
   settingsBtn: "設定",
   ribbonLive:
-    "BSC 主網實鏈（Permit2 Beta）：免憑證直連 pay.v2.prod.heliax.app（v2.8.0）與 ProtocolAdapter v2.0.2。精簡紅包資料全數封裝於網址 #fragment，無後端託管、無 30 天過期，已領狀態由自營 Worker 全量快照本機比對。",
+    "BSC 主網實鏈運行中 · 6 筆真實主網結算 · 零自訂合約 · 免錢包 10 秒試拆下方示範紅包。",
   ribbonSim:
-    "模擬沙盒模式：於瀏覽器本機執行真實 @anomaorg/anoma-app-sdk@2.0.1 WASM、AES-GCM 與 HKDF 密碼學及 Worker 驗簽，無須真實資金即可體驗。隨時可切換至 BSC 主網實鏈（Permit2）。",
+    "離線沙盒模式：本機執行 @anomaorg/anoma-app-sdk@2.0.1 WASM 模擬（免資金）。隨時可切回 BSC 主網實鏈。",
   settingsTitle: "執行模式與端點設定",
   settingsModeLabel: "執行模式",
   settingsModeLive: "BSC 主網實鏈（Permit2 Beta · 真實 USDT/USDC · 18 位小數）",
@@ -93,4 +93,41 @@ export const zhTW: Messages = {
   liveInboxConsent: "我了解首次掃描會透過 POST /add_key 將 discovery 私鑰永久登記於 Galileo v2，使其可持續關聯日後收到的加密票據以及我的 IP 與查詢時間（但仍無法讀取金額或動用資金）。",
   liveInboxScanBtn: "掃描 Galileo v2 收件匣餘額",
   liveDelayBtn: "建議隨機領取延遲（5–30 分鐘）",
+
+  // v4 消費級首屏、歷史匿名雷達、領前白話提醒與 .shhongbao 加密備份
+  heroEyebrow: "BNB Smart Chain 私密紅包 · 由 AnomaPay 驅動",
+  heroHeading: "發送加密紅包，不再把親友錢包公開在 BscScan 上",
+  heroLead:
+    "分享一條聊天連結，收款人免錢包、免 BNB Gas 即可領取 USDT 或 USDC — 金額、收款地址與誰領了哪一份全程留在 AnomaPay 隱私池中。",
+  heroDemoBadge: "互動示範 · 免連接錢包",
+  heroSampleGreeting: "馬年大吉 — 私密紅包祝福",
+  heroSampleSub: "4 份隱藏份額 · 免 Gas 領取 · 10 秒直接體驗收款人拆紅包流程。",
+  heroOpenBtn: "拆開示範紅包",
+  heroSampleFoot: "此為互動示範（不彈錢包、不花主網費用），右側緊鄰 6 筆可查證的 BSC 主網真實結算交易。",
+  heroOpenedTitle: "紅包已拆開（4 份隱私份額）",
+  heroOpenedLead: "切換收款人領取第 #1 份（1.00 USDT）的方式，即時比對領取前隱私差異：",
+  heroModeShielded: "留在隱私池領取（$0.00 費用）",
+  heroModeUnwrap: "直接出金至 0x 地址（公開出池）",
+  heroClaimShieldedBtn: "私密領取 1.00 USDT（免 Gas）",
+  heroClaimUnwrapBtn: "模擬公開 0x 出金",
+  heroReplayBtn: "重玩示範",
+  heroJumpSendBtn: "發送真實 BSC 紅包 ↓",
+  heroClaimedBadge: "示範領取完成",
+  heroClaimedShieldedTitle: "已私密領取 1.00 USDT！",
+  heroClaimedUnwrapTitle: "已模擬公開出金至 0x 地址",
+  heroClaimedShieldedBody:
+    "在實鏈模式下，AnomaPay 以 $0.00 手續費與 0 BNB Gas 完成 1→1 池內結算 — BscScan 上完全看不到收款地址與金額（如同已驗證主網交易 0xfd9af1c3…）。",
+  heroClaimedUnwrapBody:
+    "免 Gas 出金會由份額內扣除約 0.014 USDT（免 BNB），但會在 BscScan 公開收款 0x 地址與實收金額。留在隱私池領取可避免出金關聯。",
+  heroCompareTitle: "BscScan 看到什麼 vs. Shhongbao 隱藏什麼",
+  heroProofsTitle: "6 筆已驗證 BSC 主網實鏈交易（真實證明）",
+  heroTechSummary: "技術架構與主網證明（ProtocolAdapter v2.0.2 · Galileo v2 PR #90）",
+  liveGuardsSummary: "進階技術細節：簽章前密碼學安全防線",
+  liveCardSummary: "選用工具：零追蹤離線紅包分享圖卡（SVG / PNG）",
+  liveGalileoSummary: "進階選用：透過 Galileo v2 掃描歷史隱私餘額（PR #90）",
+  liveBackupPwLabel: "選填備份密碼（AES-256-GCM 加密 .shhongbao 檔）",
+  liveBackupPwPlaceholder: "留空下載明文 JSON，或輸入 ≥4 字元加密匯出",
+  liveDownloadEncBtn: "下載加密 .shhongbao 備份檔",
+  liveReclaimPwLabel: "備份密碼（僅於匯入加密 .shhongbao 檔時填寫）",
+  preClaimGuideTitle: "領取前白話隱私健檢",
 };

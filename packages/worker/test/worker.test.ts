@@ -720,4 +720,59 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     expect(json.mostCrowdedK).toBe(0);
     expect(json.buckets.every(b => b.k === 0)).toBe(true);
   });
+
+  it("v4 historical + live delta merge: combines verified BSC Forwarder history with incremental live RPC logs above baseline without double-counting", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    const seenFromBlocks: number[] = [];
+
+    const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
+      if (body.method === "eth_blockNumber") {
+        // BSC mainnet head slightly above baseline (141,256,451) -> confirmedHead = 141,256,500
+        const block = url.includes("primary") ? `0x${(141_256_515).toString(16)}` : `0x${(141_256_515).toString(16)}`;
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        const filter = body.params[0] as { fromBlock: string; topics: (string | null)[] };
+        seenFromBlocks.push(Number(BigInt(filter.fromBlock)));
+        const isWrap = filter.topics[2] !== null;
+        // 1 live wrap of 1.00 USDT and 1 live fee-netted unwrap of 0.985 USDT (maps to 1.00 bucket)
+        const logs = isWrap
+          ? [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(1n * 10n ** 18n) }]
+          : [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(DEFAULT_FORWARDER), padAddr(USER_B)], data: padUint(985_000_000_000_000_000n) }];
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: logs }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const app = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_003_000 });
+    const res = await app.fetch(new Request("https://worker.invalid/anonymity-stats"), env);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      source: string;
+      degraded: boolean;
+      fromBlock: number;
+      toBlock: number;
+      historicalBaselineToBlock: number;
+      liveDeltaFromBlock: number;
+      liveDeltaEvents: number;
+      totalEvents: number;
+      mostCrowdedBucket: string;
+      mostCrowdedK: number;
+      uniqueUnwrapK1Pct: number;
+    };
+    expect(json.source).toBe("live-rpc");
+    expect(json.degraded).toBe(false);
+    expect(json.fromBlock).toBe(134_522_124);
+    expect(json.historicalBaselineToBlock).toBe(141_256_451);
+    expect(json.liveDeltaFromBlock).toBe(141_256_452); // Strictly baseline + 1 (zero double-counting)
+    expect(seenFromBlocks).toEqual([141_256_452, 141_256_452]);
+    expect(json.liveDeltaEvents).toBe(2);
+    expect(json.totalEvents).toBe(196 + 2);
+    expect(json.mostCrowdedBucket).toBe("1.00");
+    expect(json.mostCrowdedK).toBe(57 + 2);
+    expect(json.uniqueUnwrapK1Pct).toBe(43.0);
+  });
 });

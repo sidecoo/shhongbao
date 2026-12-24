@@ -43,7 +43,7 @@ Actors: **Public** (anyone reading BSC), **Link holder** (anyone with the link �
 |---|---|---|---|
 | Identity | Partly | Shielded split & Pay Address claims unlink sender and claimer on-chain; zero wallet required for recipients | Prover sees public keys; Permit2 Wrap entry & EVM Unwrap exit expose EVM addresses; servers see IPs |
 | Assets & balances | Yes inside the pool | Share amounts never appear in plaintext on-chain; `0.01 USDT` quantization + Edge-Privacy Advisor discourage unique amounts | Permit2 entry total and EVM Unwrap exit amounts are public |
-| Data & credentials | Yes | `S` stays in URL `#fragment` and is scrubbed; optional `scrypt` passphrase (`#v2p.`); Live Recovery Pack is a plaintext JSON seed backup (keep offline like a wallet seed; Simulated Recovery Pack is AES-GCM encrypted) | Whoever serves the static site can alter JS (mitigated via zero CDNs, strict CSP, reproducible build) |
+| Data & credentials | Yes | `S` stays in URL `#fragment` and is scrubbed; optional `scrypt` passphrase (`#v2p.`); Live Recovery Packs support optional `scrypt` + `AES-256-GCM` password encryption into `.shhongbao` files (or plaintext JSON when left unencrypted — keep offline like a wallet seed; Simulated Recovery Pack is AES-GCM encrypted) | Whoever serves the static site can alter JS (mitigated via zero CDNs, strict CSP, reproducible build) |
 | Transaction relationships | Mostly | Shielded claims cannot be linked on-chain to the sender or other claimers | Timing correlation on a low-traffic pool; link holders know share indices |
 | Intent & execution | N/A | No DEX swaps or price exposure | — |
 
@@ -87,4 +87,4 @@ Measured on BSC mainnet, 2026-11-20 → 12-03 (Taipei), from public red-packet c
 
 ## 7. Evidence
 
-[`evidence.json`](evidence.json) records all **6 verified BSC Mainnet AnomaPay v2 transactions** (`0x6d7ffe…`, `0x9a0c83…`, `0x5246b1…`, `0xfd9af1…`, `0xd617c0…`, `0x93a339…`), live `estimate-fee` scaling measurements (`1→1` through `1→32`), deployed `shhongbao-worker` endpoint (`GET /nullifiers` + address-free `GET /anonymity-stats`), **299/299 automated tests across 7 workspaces** (including `@shhongbao/mcp`), `@anomapay/core` Stryker mutation score, upstream SDK issue `#88` → Heliax official `PR #90`, and BSC public red-packet empirical telemetry.
+[`evidence.json`](evidence.json) records all **6 verified BSC Mainnet AnomaPay v2 transactions** (`0x6d7ffe…`, `0x9a0c83…`, `0x5246b1…`, `0xfd9af1…`, `0xd617c0…`, `0x93a339…`), live `estimate-fee` scaling measurements (`1→1` through `1→32`), deployed `shhongbao-worker` endpoint (`GET /nullifiers` + historical+delta address-free `GET /anonymity-stats`), **306/306 automated tests across 7 workspaces** (including `@shhongbao/mcp`), `@anomapay/core` Stryker mutation score, upstream SDK issue `#88` → Heliax official `PR #90`, and BSC public red-packet empirical telemetry.

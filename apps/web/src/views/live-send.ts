@@ -1,5 +1,6 @@
 import {
   ANONYMITY_SET_SNAPSHOT,
+  HISTORICAL_BSC_FORWARDER_SNAPSHOT,
   LIVE_BSC_PINS,
   LIVE_DECIMALS,
   LIVE_MAX_SHARES,
@@ -7,6 +8,7 @@ import {
   LIVE_RANDOM_QUANTUM,
   MAX_LIVE_PACKET_UNITS,
   buildFallbackAnonymitySnapshot,
+  encryptLiveRecoveryPack,
   evaluateAmountKAnonymity,
   formatUnits,
   parseUnits,
@@ -14,6 +16,12 @@ import {
   type SplitMode,
 } from "@anomapay/core";
 import { t, type Locale } from "../i18n/index.js";
+import {
+  bindSampleHeroEvents,
+  createInitialSampleHeroState,
+  renderSampleHeroHtml,
+  type SampleHeroState,
+} from "./sample-hero.js";
 import {
   DEFAULT_LIVE_WORKER_URL,
   abortLivePendingRootToWallet,
@@ -72,6 +80,9 @@ export interface LiveSendState {
   anonymityLoading: boolean;
   cardVisualNonce: string;
   cardExportError: string | null;
+  sampleHero: SampleHeroState;
+  backupPassphrase: string;
+  backupExportError: string | null;
 }
 
 export function createInitialLiveSendState(): LiveSendState {
@@ -102,6 +113,9 @@ export function createInitialLiveSendState(): LiveSendState {
     anonymityLoading: false,
     cardVisualNonce: randomVisualSealNonce(),
     cardExportError: null,
+    sampleHero: createInitialSampleHeroState(),
+    backupPassphrase: "",
+    backupExportError: null,
   };
 }
 
@@ -165,10 +179,12 @@ export function renderLiveSendView(
   const activeWallet = state.wallets.find(w => w.id === state.selectedWalletId) ?? state.wallets[0] ?? null;
 
   container.innerHTML = `
-    <header class="page-header">
+    ${renderSampleHeroHtml(state.sampleHero, locale, state.anonymityStats)}
+
+    <header id="live-send-desk" class="page-header" style="margin-top:0.5rem;">
       <div>
         <p class="eyebrow">${esc(t(locale, "liveEyebrow"))}</p>
-        <h1 id="page-heading" tabindex="-1">${esc(t(locale, "liveHeading"))}</h1>
+        <h2 id="page-heading" tabindex="-1" style="margin:0;font-size:1.55rem;">${esc(t(locale, "liveHeading"))}</h2>
         <p class="page-lead">${esc(t(locale, "liveLead"))}</p>
       </div>
       <div class="stat-card" style="min-width: 245px;">
@@ -349,7 +365,13 @@ export function renderLiveSendView(
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;">
             <span class="stat-label">Forwarder Denomination Histogram (Address-Free)</span>
             <span class="badge ${isLiveRadarHealthy ? "badge-hidden" : "badge-caution"}">
-              ${isLiveRadarHealthy ? `Live Worker · #${state.anonymityStats.toBlock}` : "Unavailable / Degraded (Fail-Closed)"}
+              ${
+                isLiveRadarHealthy
+                  ? state.anonymityStats.historicalBaselineToBlock
+                    ? `Historical + Live Delta · #${state.anonymityStats.toBlock} (${state.anonymityStats.totalEvents} txs)`
+                    : `Live Worker · #${state.anonymityStats.toBlock}`
+                  : "Live Delta Offline (Fail-Closed)"
+              }
             </span>
           </div>
           ${
@@ -378,7 +400,7 @@ export function renderLiveSendView(
                     })
                     .join("")}
                 </div>`
-              : `<p class="field-hint" style="margin:0.45rem 0;">Live Forwarder counts are hidden while degraded so zero fabricated blending scores are shown. Click Refresh Live Radar or pick a standard preset amount (1.00 / 5.00 / 10.00).</p>`
+              : `<p class="field-hint" style="margin:0.45rem 0;">Live incremental RPC delta is unavailable right now (fail-closed — zero fabricated live scores). Verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents} transfers, ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct.toFixed(0)}% unique-amount k=1 exits) favors standard 1.00 / 2.00 / 5.00 buckets.</p>`
           }
           ${
             isLiveRadarHealthy && state.anonymityStats.mostCrowdedBucket && state.anonymityStats.mostCrowdedK > 0
@@ -396,7 +418,11 @@ export function renderLiveSendView(
               : ""
           }
           <p class="field-hint" style="margin:0.45rem 0 0;">
-            Source: Worker <code>GET /anonymity-stats</code> (${state.anonymityStats.windowBlocks}-block BSC Forwarder window · 0 user addresses · 0 third-party explorer leaks). Ref: Quesnelle (arXiv:1712.01210), Kappos (USENIX 2018).
+            ${
+              state.anonymityStats.historicalBaselineToBlock
+                ? `Merged verified BSC Forwarder history (196 transfers through #${state.anonymityStats.historicalBaselineToBlock}; ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% of unwraps stand alone at k=1) + live RPC delta (+${state.anonymityStats.liveDeltaEvents ?? 0}). Zero user addresses.`
+                : `Source: Worker GET /anonymity-stats (${state.anonymityStats.windowBlocks}-block BSC Forwarder window · 0 user addresses · 0 third-party explorer leaks).`
+            }
           </p>
         </div>
 
@@ -417,36 +443,38 @@ export function renderLiveSendView(
               </div>`
             : ""
         }
-        <div class="sheet-inset">
-          <div class="stat-label">Pre-Sign Cryptographic Guards</div>
-          <ul style="margin:0.4rem 0 0;padding-left:1.15rem;font-size:0.83rem;color:var(--ink-2);">
-            <li>ProtocolAdapter v2.0.2 <code>paused()</code> &amp; <code>riscZeroVerifierPaused()</code> checked twice.</li>
-            <li>3-way <code>decimals === 18</code> check (pins vs backend vs BSC RPC).</li>
-            <li>Independent <code>labelRef</code> &amp; <code>valueRef</code> recomputed without SDK.</li>
-            <li>Exact-amount Permit2 approval (never unlimited) + <code>nonceBitmap</code> lock.</li>
-          </ul>
-        </div>
+        <details class="tech-drawer">
+          <summary>${esc(t(locale, "liveGuardsSummary"))}</summary>
+          <div class="tech-drawer-body">
+            <ul style="margin:0;padding-left:1.15rem;font-size:0.83rem;color:var(--ink-2);">
+              <li>ProtocolAdapter v2.0.2 <code>paused()</code> &amp; <code>riscZeroVerifierPaused()</code> checked twice.</li>
+              <li>3-way <code>decimals === 18</code> check (pins vs backend vs BSC RPC).</li>
+              <li>Independent <code>labelRef</code> &amp; <code>valueRef</code> recomputed without SDK.</li>
+              <li>Exact-amount Permit2 approval (never unlimited) + <code>nonceBitmap</code> lock.</li>
+            </ul>
+          </div>
+        </details>
       </aside>
     </div>
 
-    <section class="sheet" style="margin-top:1.5rem;" aria-labelledby="offline-card-heading">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.65rem;">
-        <div>
-          <h2 id="offline-card-heading" style="margin:0;">${esc(t(locale, "liveCardHeading"))}</h2>
-          <p class="field-hint" style="margin:0.2rem 0 0;">${esc(t(locale, "liveCardNote"))}</p>
+    <details class="tech-drawer" style="margin-top:1.25rem;padding:0.85rem 1.1rem;">
+      <summary>${esc(t(locale, "liveCardSummary"))}</summary>
+      <div class="tech-drawer-body">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.65rem;">
+          <p class="field-hint" style="margin:0;">${esc(t(locale, "liveCardNote"))}</p>
+          <span class="badge badge-hidden">0 External Requests · 0 Telegram IDs</span>
         </div>
-        <span class="badge badge-hidden">0 External Requests · 0 Telegram IDs</span>
+        <div style="border:1px solid var(--rule);border-radius:12px;overflow:hidden;max-width:640px;margin-bottom:0.85rem;background:#8B1510;">
+          <img alt="Offline Shhongbao Red Packet Card Preview" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewCardSvg)}" style="display:block;width:100%;height:auto;" />
+        </div>
+        ${state.cardExportError ? `<div class="notice notice-err" style="margin-bottom:0.65rem;">${esc(state.cardExportError)}</div>` : ""}
+        <div class="btn-row">
+          <button type="button" id="live-randomize-seal-btn" class="btn btn-sm">Randomize Decorative Seal</button>
+          <button type="button" id="live-download-card-svg-btn" class="btn btn-sm">${esc(t(locale, "liveCardDownloadSvg"))}</button>
+          <button type="button" id="live-download-card-png-btn" class="btn btn-primary btn-sm">${esc(t(locale, "liveCardDownloadPng"))}</button>
+        </div>
       </div>
-      <div style="border:1px solid var(--rule);border-radius:12px;overflow:hidden;max-width:640px;margin-bottom:0.85rem;background:#8B1510;">
-        <img alt="Offline Shhongbao Red Packet Card Preview" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(previewCardSvg)}" style="display:block;width:100%;height:auto;" />
-      </div>
-      ${state.cardExportError ? `<div class="notice notice-err" style="margin-bottom:0.65rem;">${esc(state.cardExportError)}</div>` : ""}
-      <div class="btn-row">
-        <button type="button" id="live-randomize-seal-btn" class="btn btn-sm">Randomize Decorative Seal</button>
-        <button type="button" id="live-download-card-svg-btn" class="btn btn-sm">${esc(t(locale, "liveCardDownloadSvg"))}</button>
-        <button type="button" id="live-download-card-png-btn" class="btn btn-primary btn-sm">${esc(t(locale, "liveCardDownloadPng"))}</button>
-      </div>
-    </section>
+    </details>
 
     ${
       state.lastResult
@@ -461,11 +489,18 @@ export function renderLiveSendView(
                 ${state.revealShareLink ? esc(state.lastResult.shareUrl) : `${esc(state.lastResult.shareUrl.split("#")[0] ?? "")}#/c#${esc(state.lastResult.compactFragment.slice(0, 12))}•••••••••• (masked — use Copy)`}
               </p>
             </div>
+            <div class="field" style="max-width:440px;margin-bottom:0.75rem;">
+              <label for="live-backup-pw">${esc(t(locale, "liveBackupPwLabel"))}</label>
+              <input id="live-backup-pw" type="password" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.backupPassphrase)}" placeholder="${esc(t(locale, "liveBackupPwPlaceholder"))}" />
+              ${state.backupExportError ? `<div class="notice notice-err" style="margin-top:0.35rem;">${esc(state.backupExportError)}</div>` : ""}
+            </div>
             <div class="btn-row" style="margin-bottom:0.85rem;">
               <button type="button" id="live-copy-link-btn" class="btn btn-primary btn-sm">${esc(t(locale, "liveCopyLinkBtn"))}</button>
               <button type="button" id="live-copy-card-btn" class="btn btn-sm">${esc(t(locale, "liveCopyCardBtn"))}</button>
               <button type="button" id="live-toggle-reveal-btn" class="btn btn-sm" aria-pressed="${state.revealShareLink}">${state.revealShareLink ? "Mask Link" : "Reveal Link"}</button>
-              <button type="button" id="live-download-rec-btn" class="btn btn-ink btn-sm">${esc(t(locale, "liveDownloadRecBtn"))}</button>
+              <button type="button" id="live-download-rec-btn" class="btn btn-ink btn-sm">
+                ${esc(state.backupPassphrase.trim().length > 0 ? t(locale, "liveDownloadEncBtn") : t(locale, "liveDownloadRecBtn"))}
+              </button>
               <button type="button" id="live-open-claim-btn" class="btn btn-sm">Open in Claim Desk →</button>
             </div>
             <div class="btn-row">
@@ -486,6 +521,8 @@ export function renderLiveSendView(
         : ""
     }
   `;
+
+  bindSampleHeroEvents(container, state.sampleHero, onRerender);
 
   // Trigger initial address-free Worker k-anonymity radar sync once (fail-closed to baseline snapshot if offline)
   const refreshAnonymityRadar = async () => {
@@ -819,8 +856,25 @@ export function renderLiveSendView(
     state.revealShareLink = !state.revealShareLink;
     onRerender();
   });
+  document.getElementById("live-backup-pw")?.addEventListener("input", e => {
+    state.backupPassphrase = (e.target as HTMLInputElement).value;
+    state.backupExportError = null;
+  });
   document.getElementById("live-download-rec-btn")?.addEventListener("click", () => {
     if (!state.lastResult) return;
+    const pw = state.backupPassphrase.trim();
+    if (pw.length > 0) {
+      try {
+        const encrypted = encryptLiveRecoveryPack(state.lastResult.recoveryBundleJson, pw);
+        state.backupExportError = null;
+        triggerDownload(`shhongbao-recovery-${Date.now()}.shhongbao`, encrypted);
+        announce("Downloaded AES-256-GCM encrypted .shhongbao backup.");
+      } catch (err) {
+        state.backupExportError = err instanceof Error ? err.message : String(err);
+        onRerender();
+      }
+      return;
+    }
     triggerDownload(`shhongbao-live-recovery-${Date.now()}.json`, state.lastResult.recoveryBundleJson);
   });
   document.getElementById("live-open-claim-btn")?.addEventListener("click", () => {

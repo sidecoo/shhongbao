@@ -14,3 +14,4 @@ export * from "./permit2.js";
 export * from "./compact-fragment.js";
 export * from "./pay-fingerprint.js";
 export * from "./anonymity.js";
+export * from "./live-backup.js";

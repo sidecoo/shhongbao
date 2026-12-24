@@ -44,7 +44,7 @@ export function renderEvidenceView(container: HTMLElement): void {
         <p class="eyebrow">Verification &amp; Live BSC Proofs · Source: <code>evidence.json</code></p>
         <h1 id="page-heading" tabindex="-1">Live BSC Mainnet Proofs, Mutation Score &amp; SDK Contributions</h1>
         <p class="page-lead">
-          Every claim in Shhongbao v3 is backed by <strong>${liveBscTxCount} real BSC Mainnet AnomaPay v2 settlements</strong> (zero-credential Permit2 Wrap, Shielded Split, Zero-Gas Unwrap Claim, $0-Fee Shielded Claim, Recipient Re-Spend, and Zero-Gas Sender Reclaim), 299 automated tests across 7 workspaces (including zero-key <code>@shhongbao/mcp</code>), Stryker mutation killing, and upstream issue <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">#88</a> → Heliax <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer">PR #90</a>.
+          Every claim in Shhongbao v4 is backed by <strong>${liveBscTxCount} real BSC Mainnet AnomaPay v2 settlements</strong> (zero-credential Permit2 Wrap, Shielded Split, Zero-Gas Unwrap Claim, $0-Fee Shielded Claim, Recipient Re-Spend, and Zero-Gas Sender Reclaim), 306 automated tests across 7 workspaces (including zero-key <code>@shhongbao/mcp</code> and GitHub Actions CI), Stryker mutation killing, and upstream issue <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">#88</a> → Heliax <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer">PR #90</a>.
         </p>
       </div>
     </header>
@@ -57,7 +57,7 @@ export function renderEvidenceView(container: HTMLElement): void {
       </div>
       <div class="stat-card">
         <div class="stat-label">Automated Suite</div>
-        <div class="stat-value num">299</div>
+        <div class="stat-value num">306</div>
         <div class="stat-note">Core · API · MCP · Mock · E2E · Worker · Web</div>
       </div>
       <div class="stat-card">

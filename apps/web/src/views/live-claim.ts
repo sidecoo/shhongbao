@@ -2,15 +2,19 @@ import {
   LIVE_BSC_PINS,
   LIVE_DECIMALS,
   LIVE_GALILEO_INDEXER_URL,
+  buildFallbackAnonymitySnapshot,
   classifyFragment,
+  evaluatePreClaimPrivacyGuidance,
   formatUnits,
   inspectPayAddress,
   recommendClaimDelaySeconds,
+  type AnonymityStatsSnapshot,
 } from "@anomapay/core";
 import { t, type Locale } from "../i18n/index.js";
 import {
   DEFAULT_LIVE_WORKER_URL,
   claimLiveShare,
+  fetchWorkerAnonymityStats,
   formatLiveError,
   inspectLivePacket,
   reclaimLiveFromPack,
@@ -38,6 +42,7 @@ export interface LiveClaimState {
   error: string | null;
   lastClaim: LiveClaimResult | null;
   recoveryJsonInput: string;
+  reclaimBackupPassphrase: string;
   reclaimDestInput: string;
   lastReclaimNote: string | null;
   galileoOptInConsent: boolean;
@@ -48,6 +53,8 @@ export interface LiveClaimState {
   galileoError: string | null;
   galileoResult: GalileoInboxScanResult | null;
   suggestedDelaySec: number | null;
+  anonymityStats: AnonymityStatsSnapshot;
+  anonymityLoaded: boolean;
 }
 
 export function createInitialLiveClaimState(): LiveClaimState {
@@ -66,6 +73,7 @@ export function createInitialLiveClaimState(): LiveClaimState {
     error: null,
     lastClaim: null,
     recoveryJsonInput: "",
+    reclaimBackupPassphrase: "",
     reclaimDestInput: "",
     lastReclaimNote: null,
     galileoOptInConsent: false,
@@ -76,6 +84,8 @@ export function createInitialLiveClaimState(): LiveClaimState {
     galileoError: null,
     galileoResult: null,
     suggestedDelaySec: null,
+    anonymityStats: buildFallbackAnonymitySnapshot(),
+    anonymityLoaded: false,
   };
 }
 
@@ -100,6 +110,16 @@ export function renderLiveClaimView(
   const inspected = state.inspected;
   const unclaimedCount = inspected ? inspected.shares.filter(s => !s.claimed).length : 0;
   const savedIdentities = loadBrowserIdentities();
+  const sampleClaimShare = inspected?.shares.find(s => !s.claimed) ?? inspected?.shares[0];
+  const preClaimGuide = sampleClaimShare && inspected
+    ? evaluatePreClaimPrivacyGuidance({
+        amountWei: sampleClaimShare.amount,
+        tokenSymbol: inspected.decoded.token.symbol,
+        mode: state.claimMode,
+        stats: state.anonymityStats,
+        minutesSincePacketCreated: Math.max(0, Math.round((Date.now() / 1000 - inspected.decoded.createdAt) / 60)),
+      })
+    : null;
 
   container.innerHTML = `
     <header class="page-header">
@@ -227,6 +247,24 @@ export function renderLiveClaimView(
                        <input id="live-evm-addr" type="text" class="mono" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.evmAddressInput)}" placeholder="0x…" aria-invalid="${state.evmAddressInput.trim().length > 0 && !evmValid ? "true" : "false"}" />
                      </div>`
               }
+              ${
+                preClaimGuide
+                  ? `<div class="sheet-inset" style="margin-top:0.85rem;">
+                       <div class="stat-label">${esc(t(locale, "preClaimGuideTitle"))}</div>
+                       <p style="margin:0.3rem 0 0;font-size:0.84rem;"><strong>${esc(preClaimGuide.headline)}</strong></p>
+                       <div class="preclaim-list">
+                         ${preClaimGuide.checks
+                           .map(
+                             c => `<div class="preclaim-item is-${esc(c.status)}">
+                               <strong>${esc(c.title)}</strong><br />
+                               <span class="field-hint">${esc(c.detail)}</span>
+                             </div>`,
+                           )
+                           .join("")}
+                       </div>
+                     </div>`
+                  : ""
+              }
             </section>
           </div>`
         : ""
@@ -264,90 +302,97 @@ export function renderLiveClaimView(
         : ""
     }
 
-    <section class="sheet" style="margin-bottom:1.5rem;" aria-labelledby="dual-inbox-heading">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.75rem;">
-        <div>
-          <p class="eyebrow">A1 · Aligned with Heliax Official <code>anoma/anoma-app-sdk#90</code></p>
-          <h2 id="dual-inbox-heading" style="margin:0;">${esc(t(locale, "liveInboxTitle"))}</h2>
+    <details class="tech-drawer" style="margin-bottom:1.5rem;padding:0.9rem 1.15rem;" ${state.galileoResult || state.galileoBusy || state.galileoError || state.galileoOptInConsent ? "open" : ""}>
+      <summary>${esc(t(locale, "liveGalileoSummary"))}</summary>
+      <div class="tech-drawer-body">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.75rem;">
+          <div>
+            <p class="eyebrow">Aligned with Heliax Official <code>anoma/anoma-app-sdk#90</code></p>
+            <h2 id="dual-inbox-heading" style="margin:0;font-size:1.1rem;">${esc(t(locale, "liveInboxTitle"))}</h2>
+          </div>
+          <span class="badge badge-hidden">Default = 0 Galileo Requests</span>
         </div>
-        <span class="badge badge-hidden">Default = 0 Galileo Requests</span>
-      </div>
 
-      <div class="two-col">
-        <article class="sheet-inset">
-          <div class="stat-label">${esc(t(locale, "liveInboxWorkerTitle"))}</div>
-          <p style="margin:0.35rem 0 0.55rem;font-size:0.85rem;color:var(--ink-2);">
-            Used automatically when opening any <code>#v2.</code> / <code>#v2p.</code> link. Downloads the shared rolling snapshot via <code>GET /nullifiers</code> and checks nullifiers 100% locally.
-          </p>
-          <ul style="margin:0;padding-left:1.15rem;font-size:0.82rem;color:var(--ink-2);">
-            <li><strong>Discovery key sent:</strong> Never (0 bytes).</li>
-            <li><strong>Per-share query leak:</strong> None (<code>POST /nullifiers/check</code> returns <code>410 Gone</code>).</li>
-            <li><strong>Scope:</strong> Checks whether red-packet shares are claimed without registering your identity.</li>
-          </ul>
-        </article>
+        <div class="two-col">
+          <article class="sheet-inset">
+            <div class="stat-label">${esc(t(locale, "liveInboxWorkerTitle"))}</div>
+            <p style="margin:0.35rem 0 0.55rem;font-size:0.85rem;color:var(--ink-2);">
+              Used automatically when opening any <code>#v2.</code> / <code>#v2p.</code> link. Downloads the shared rolling snapshot via <code>GET /nullifiers</code> and checks nullifiers 100% locally.
+            </p>
+            <ul style="margin:0;padding-left:1.15rem;font-size:0.82rem;color:var(--ink-2);">
+              <li><strong>Discovery key sent:</strong> Never (0 bytes).</li>
+              <li><strong>Per-share query leak:</strong> None (<code>POST /nullifiers/check</code> returns <code>410 Gone</code>).</li>
+              <li><strong>Scope:</strong> Checks whether red-packet shares are claimed without registering your identity.</li>
+            </ul>
+          </article>
 
-        <article class="sheet-inset">
-          <div class="stat-label">${esc(t(locale, "liveInboxGalileoTitle"))}</div>
-          <p style="margin:0.35rem 0 0.55rem;font-size:0.85rem;color:var(--ink-2);">
-            Explicitly opt-in balance scanner for your Browser Identity or AnomaPay seed via <code>${esc(LIVE_GALILEO_INDEXER_URL)}</code> (<code>GET /tags</code> with <code>x-discovery-key</code> header + automatic <code>401 → POST /add_key</code>).
-          </p>
-          <form id="galileo-scan-form" class="form-grid" style="gap:0.6rem;" novalidate>
+          <article class="sheet-inset">
+            <div class="stat-label">${esc(t(locale, "liveInboxGalileoTitle"))}</div>
+            <p style="margin:0.35rem 0 0.55rem;font-size:0.85rem;color:var(--ink-2);">
+              Explicitly opt-in balance scanner for your Browser Identity or AnomaPay seed via <code>${esc(LIVE_GALILEO_INDEXER_URL)}</code> (<code>GET /tags</code> with <code>x-discovery-key</code> header + automatic <code>401 → POST /add_key</code>).
+            </p>
+            <form id="galileo-scan-form" class="form-grid" style="gap:0.6rem;" novalidate>
+              ${
+                savedIdentities.length > 0
+                  ? `<div class="btn-row">
+                      ${savedIdentities
+                        .slice(0, 3)
+                        .map(
+                          (id, idx) =>
+                            `<button type="button" class="btn btn-sm use-saved-id-btn ${state.galileoSelectedSavedIdx === idx ? "btn-primary" : ""}" data-idx="${idx}">${state.galileoSelectedSavedIdx === idx ? "✓ " : ""}Use Saved Identity #${idx + 1} (${esc(id.payAddress.slice(0, 8))}…)</button>`,
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+              <div class="field">
+                <label for="galileo-seed-in">Or Paste 64-Hex Identity Seed (scrubbed immediately on submit; local decryption only — never leaves browser; only discovery keypair goes to Galileo)</label>
+                <div style="display:flex;gap:0.45rem;align-items:center;">
+                  <input id="galileo-seed-in" type="${state.revealGalileoSeed ? "text" : "password"}" class="mono" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.galileoSeedInput)}" placeholder="${state.galileoSelectedSavedIdx !== null ? "Saved Browser Identity selected in memory (seed not rendered in DOM)" : "64-hex seed from your Browser Shielded Note JSON"}" />
+                  <button type="button" id="toggle-galileo-seed" class="btn btn-sm" aria-pressed="${state.revealGalileoSeed}">${state.revealGalileoSeed ? "Hide" : "Show"}</button>
+                </div>
+              </div>
+              <label class="checkbox-row" for="galileo-consent-cb">
+                <input id="galileo-consent-cb" type="checkbox" ${state.galileoOptInConsent ? "checked" : ""} />
+                <span style="font-size:0.82rem;">${esc(t(locale, "liveInboxConsent"))}</span>
+              </label>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-primary btn-sm" ${state.galileoBusy || !state.galileoOptInConsent || (state.galileoSelectedSavedIdx === null && !/^[0-9a-fA-F]{64}$/.test(state.galileoSeedInput.trim().replace(/^0x/i, ""))) ? "disabled" : ""}>
+                  ${state.galileoBusy ? "Scanning Galileo v2…" : esc(t(locale, "liveInboxScanBtn"))}
+                </button>
+              </div>
+            </form>
+            ${state.galileoError ? `<div class="notice notice-err" style="margin-top:0.6rem;">${esc(state.galileoError)}</div>` : ""}
             ${
-              savedIdentities.length > 0
-                ? `<div class="btn-row">
-                    ${savedIdentities
-                      .slice(0, 3)
-                      .map(
-                        (id, idx) =>
-                          `<button type="button" class="btn btn-sm use-saved-id-btn ${state.galileoSelectedSavedIdx === idx ? "btn-primary" : ""}" data-idx="${idx}">${state.galileoSelectedSavedIdx === idx ? "✓ " : ""}Use Saved Identity #${idx + 1} (${esc(id.payAddress.slice(0, 8))}…)</button>`,
-                      )
-                      .join("")}
+              state.galileoResult
+                ? `<div class="notice notice-ok" style="margin-top:0.6rem;font-size:0.82rem;">
+                    <strong>BSC Chain 56 Inbox (${esc(state.galileoResult.fingerprint)}):</strong><br />
+                    Tags discovered: <strong>${state.galileoResult.discoveredEncryptedTags}</strong> · Decrypted notes: <strong>${state.galileoResult.decryptedNotes}</strong> · Unspent: <strong>${state.galileoResult.unspentNotes}</strong> · Spent: ${state.galileoResult.spentNotes}<br />
+                    ${
+                      state.galileoResult.balances.length > 0
+                        ? state.galileoResult.balances
+                            .map(b => `${esc(b.tokenSymbol)}: <strong>${esc(formatUnits(b.unspentAmountWei, LIVE_DECIMALS))}</strong> (${b.unspentNotes} note${b.unspentNotes > 1 ? "s" : ""})`)
+                            .join(" · ")
+                        : "No unspent BSC shielded notes found for this seed yet."
+                    }
                   </div>`
                 : ""
             }
-            <div class="field">
-              <label for="galileo-seed-in">Or Paste 64-Hex Identity Seed (scrubbed immediately on submit; local decryption only — never leaves browser; only discovery keypair goes to Galileo)</label>
-              <div style="display:flex;gap:0.45rem;align-items:center;">
-                <input id="galileo-seed-in" type="${state.revealGalileoSeed ? "text" : "password"}" class="mono" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.galileoSeedInput)}" placeholder="${state.galileoSelectedSavedIdx !== null ? "Saved Browser Identity selected in memory (seed not rendered in DOM)" : "64-hex seed from your Browser Shielded Note JSON"}" />
-                <button type="button" id="toggle-galileo-seed" class="btn btn-sm" aria-pressed="${state.revealGalileoSeed}">${state.revealGalileoSeed ? "Hide" : "Show"}</button>
-              </div>
-            </div>
-            <label class="checkbox-row" for="galileo-consent-cb">
-              <input id="galileo-consent-cb" type="checkbox" ${state.galileoOptInConsent ? "checked" : ""} />
-              <span style="font-size:0.82rem;">${esc(t(locale, "liveInboxConsent"))}</span>
-            </label>
-            <div class="btn-row">
-              <button type="submit" class="btn btn-primary btn-sm" ${state.galileoBusy || !state.galileoOptInConsent || (state.galileoSelectedSavedIdx === null && !/^[0-9a-fA-F]{64}$/.test(state.galileoSeedInput.trim().replace(/^0x/i, ""))) ? "disabled" : ""}>
-                ${state.galileoBusy ? "Scanning Galileo v2…" : esc(t(locale, "liveInboxScanBtn"))}
-              </button>
-            </div>
-          </form>
-          ${state.galileoError ? `<div class="notice notice-err" style="margin-top:0.6rem;">${esc(state.galileoError)}</div>` : ""}
-          ${
-            state.galileoResult
-              ? `<div class="notice notice-ok" style="margin-top:0.6rem;font-size:0.82rem;">
-                  <strong>BSC Chain 56 Inbox (${esc(state.galileoResult.fingerprint)}):</strong><br />
-                  Tags discovered: <strong>${state.galileoResult.discoveredEncryptedTags}</strong> · Decrypted notes: <strong>${state.galileoResult.decryptedNotes}</strong> · Unspent: <strong>${state.galileoResult.unspentNotes}</strong> · Spent: ${state.galileoResult.spentNotes}<br />
-                  ${
-                    state.galileoResult.balances.length > 0
-                      ? state.galileoResult.balances
-                          .map(b => `${esc(b.tokenSymbol)}: <strong>${esc(formatUnits(b.unspentAmountWei, LIVE_DECIMALS))}</strong> (${b.unspentNotes} note${b.unspentNotes > 1 ? "s" : ""})`)
-                          .join(" · ")
-                      : "No unspent BSC shielded notes found for this seed yet."
-                  }
-                </div>`
-              : ""
-          }
-        </article>
+          </article>
+        </div>
       </div>
-    </section>
+    </details>
 
     <section class="sheet" aria-labelledby="live-reclaim-heading">
       <h2 id="live-reclaim-heading">${esc(t(locale, "liveReclaimHeading"))}</h2>
       <form id="live-reclaim-form" class="form-grid" novalidate>
         <div class="field">
-          <label for="live-reclaim-json">Paste Live Recovery Pack JSON (<code>shhongbao-live-recovery</code>)</label>
-          <textarea id="live-reclaim-json" rows="4" class="mono" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder='{"v":2,"kind":"shhongbao-live-recovery",…}'>${esc(state.recoveryJsonInput)}</textarea>
+          <label for="live-reclaim-json">Paste Live Recovery Pack JSON or Encrypted <code>.shhongbao</code> Backup</label>
+          <textarea id="live-reclaim-json" rows="4" class="mono" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder='{"v":2,"kind":"shhongbao-live-recovery",…} or {"v":2,"kind":"shhongbao-encrypted-recovery",…}'>${esc(state.recoveryJsonInput)}</textarea>
+        </div>
+        <div class="field">
+          <label for="live-reclaim-pw">${esc(t(locale, "liveReclaimPwLabel"))}</label>
+          <input id="live-reclaim-pw" type="password" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.reclaimBackupPassphrase)}" placeholder="Leave blank for plaintext JSON backups" />
         </div>
         <div class="field">
           <label for="live-reclaim-dest">Refund Destination BSC 0x Address</label>
@@ -360,6 +405,14 @@ export function renderLiveClaimView(
       ${state.lastReclaimNote ? `<div class="notice notice-ok" style="margin-top:0.85rem;">${esc(state.lastReclaimNote)}</div>` : ""}
     </section>
   `;
+
+  if (!state.anonymityLoaded && typeof fetch === "function") {
+    state.anonymityLoaded = true;
+    void fetchWorkerAnonymityStats(endpoints.workerUrl || DEFAULT_LIVE_WORKER_URL).then(snap => {
+      state.anonymityStats = snap;
+      onRerender();
+    });
+  }
 
   const loadFragment = async (frag: string, passphrase?: string) => {
     state.busy = true;
@@ -542,6 +595,9 @@ export function renderLiveClaimView(
   document.getElementById("live-reclaim-json")?.addEventListener("input", e => {
     state.recoveryJsonInput = (e.target as HTMLTextAreaElement).value;
   });
+  document.getElementById("live-reclaim-pw")?.addEventListener("input", e => {
+    state.reclaimBackupPassphrase = (e.target as HTMLInputElement).value;
+  });
   document.getElementById("live-reclaim-dest")?.addEventListener("input", e => {
     state.reclaimDestInput = (e.target as HTMLInputElement).value;
   });
@@ -554,6 +610,7 @@ export function renderLiveClaimView(
     try {
       const r = await reclaimLiveFromPack({
         recoveryJson: state.recoveryJsonInput,
+        ...(state.reclaimBackupPassphrase.trim() ? { backupPassphrase: state.reclaimBackupPassphrase.trim() } : {}),
         destEvmAddress: state.reclaimDestInput,
         workerUrl: endpoints.workerUrl || DEFAULT_LIVE_WORKER_URL,
         backendUrl: endpoints.backendUrl,

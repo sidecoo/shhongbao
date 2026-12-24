@@ -1,6 +1,6 @@
 # Shhongbao — Shielded Red Packets on AnomaPay (BNB Smart Chain)
 
-> Machine-readable specification for AI agents and developers integrating with Shhongbao v3.
+> Machine-readable specification for AI agents and developers integrating with Shhongbao v4.
 > Repository: https://github.com/sidecoo/shhongbao
 > Protocol: AnomaPay v2 on BNB Smart Chain (chainId 56) + Galileo v2 Indexer (PR #90) + @shhongbao/mcp
 
@@ -25,7 +25,7 @@
   - Strictly filter returned resources to `chain === 56` and pinned BSC ProtocolAdapter.
 - Self-Hosted Nullifier & k-Anonymity Worker: `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev`
   - `GET /nullifiers` (full snapshot; client compares locally)
-  - `GET /anonymity-stats` (address-free BSC Forwarder USDT/USDC denomination histogram via dual-RPC tip-height agreement + primary `eth_getLogs`, 60s cache, fail-closed `unavailable` with zero fabricated counts on RPC divergence)
+  - `GET /anonymity-stats` (address-free BSC Forwarder USDT/USDC denomination histogram merging verified historical baseline [196 transfers, blocks 134,522,124–141,256,451, 43.0% unique k=1 unwraps] + live incremental dual-RPC delta, 60s cache, fail-closed `unavailable` with zero fabricated counts on RPC divergence)
   - `POST /nullifiers/check` is intentionally `410 Gone` to prevent per-share interest leakage.
 - Zero-Key Local Agent MCP Server (`packages/mcp` / `@shhongbao/mcp`, JSON-RPC 2.0):
   - Tools: `shhongbao_check_anonymity_buckets`, `shhongbao_plan_packet`, `shhongbao_verify_pay_address`, `shhongbao_verify_receipt_and_recovery`
