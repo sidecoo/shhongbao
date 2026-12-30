@@ -16,6 +16,11 @@ export interface VisibilityData {
 export interface EvidenceEntry {
   kind: string;
   chain?: string;
+  protocol?: string;
+  networkId?: number;
+  category?: string;
+  operation?: string;
+  verificationStatus?: string;
   ref: string;
   what: string;
   at: string;

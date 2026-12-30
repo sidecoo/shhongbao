@@ -15,8 +15,9 @@ import {
 describe("v4 historical BSC Forwarder snapshot & plain-language pre-claim guidance", () => {
   it("exposes verified address-free BSC Forwarder historical counts with consistent accounting", () => {
     expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.chainId).toBe(56);
-    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.fromBlock).toBe(134_522_124);
-    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.toBlock).toBe(141_256_451);
+    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.fromBlock).toBe(134_526_724);
+    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.toBlock).toBe(142_325_500);
+    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.includesProjectTxCount).toBe(4);
     expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalWraps + HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalUnwraps).toBe(
       HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents,
     );
@@ -25,7 +26,7 @@ describe("v4 historical BSC Forwarder snapshot & plain-language pre-claim guidan
       HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents,
     );
     const oneUsdt = HISTORICAL_BSC_FORWARDER_SNAPSHOT.buckets.find(b => b.bucket === "1.00");
-    expect(oneUsdt?.k).toBe(57);
+    expect(oneUsdt?.k).toBe(50);
   });
 
   it("supports optional unwrap fee-band matching without altering strict default matching", () => {
@@ -69,7 +70,7 @@ describe("v4 historical BSC Forwarder snapshot & plain-language pre-claim guidan
       minutesSincePacketCreated: 3,
     });
     expect(rareUnwrap.overallLevel).toBe("warn");
-    expect(rareUnwrap.headline).toContain("k = 1");
+    expect(rareUnwrap.headline).toContain("count = 1");
     expect(rareUnwrap.checks.some(c => c.id === "timing" && c.status === "warn")).toBe(true);
 
     const standardUnwrap = evaluatePreClaimPrivacyGuidance({

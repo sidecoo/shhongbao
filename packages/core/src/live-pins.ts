@@ -14,11 +14,21 @@ export const LIVE_GALILEO_INDEXER_URL = "https://galileo.v2.prod.heliax.app" as 
 export const ERC20_TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef" as const;
 
+export type AssetCategory = "stablecoins" | "gold_defi" | "stocks" | "memes";
+
 export interface LiveTokenPin {
-  symbol: "USDT" | "USDC";
+  symbol: string;
   name: string;
   address: `0x${string}`;
+  decimals: number;
+  category?: AssetCategory;
+  feeEnabled?: boolean;
+}
+
+export interface StableTokenPin extends LiveTokenPin {
+  symbol: "USDT" | "USDC";
   decimals: 18;
+  category: "stablecoins";
 }
 
 export interface LiveFeePublicKeyPins {
@@ -39,8 +49,55 @@ export interface LiveChainPins {
   explorerTxPrefix: string;
   gnomaTxPrefix: string;
   publicRpcUrls: readonly string[];
-  tokens: Record<"USDT" | "USDC", LiveTokenPin>;
+  tokens: Record<"USDT" | "USDC", StableTokenPin>;
 }
+
+/**
+ * Static safe cache of all 35 official AnomaPay BSC Mainnet (chainId 56) `feeEnabled: true` assets,
+ * verified against `https://pay.v2.prod.heliax.app/configuration/all` on 2026-12-30.
+ * Strictly preserves exact per-token decimals (33 tokens at 18 decimals; FLOKI & BABYDOGE at 9 decimals).
+ */
+export const BSC_OFFICIAL_ASSETS: readonly LiveTokenPin[] = Object.freeze([
+  // Stablecoins (4)
+  { symbol: "USDT", name: "Tether USD", address: "0x55d398326f99059ff775485246999027b3197955", decimals: 18, category: "stablecoins", feeEnabled: true },
+  { symbol: "USDC", name: "USD Coin", address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", decimals: 18, category: "stablecoins", feeEnabled: true },
+  { symbol: "USD1", name: "World Liberty Financial USD", address: "0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d", decimals: 18, category: "stablecoins", feeEnabled: true },
+  { symbol: "USDe", name: "Ethena USDe", address: "0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34", decimals: 18, category: "stablecoins", feeEnabled: true },
+  // Gold, Anoma & Blue-Chip DeFi (8)
+  { symbol: "XAUM", name: "Matrixdock Gold", address: "0x23ae4fd8e7844cdbc97775496ebd0e8248656028", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "XAN", name: "Anoma", address: "0x7427bd9542e64d1ac207a540cfce194b7390a07f", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "WBNB", name: "Wrapped BNB", address: "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "ETH", name: "Ethereum Token", address: "0x2170ed0880ac9a755fd29b2688956bd959f933f8", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "LINK", name: "Chainlink", address: "0xf8a0bf9cf54bb92f17374d9e9a321e6a111a51bd", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "UNI", name: "Uniswap", address: "0xbf5140a22578168fd562dccf235e5d43a02ce9b1", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "AAVE", name: "Aave", address: "0xfb6115445bff7b52feb98650c87f44907e58f802", decimals: 18, category: "gold_defi", feeEnabled: true },
+  { symbol: "WLFI", name: "World Liberty Financial", address: "0x47474747477b199288bf72a1d702f7fe0fb1deea", decimals: 18, category: "gold_defi", feeEnabled: true },
+  // Tokenized US Equities & ETFs (12)
+  { symbol: "NVDAB", name: "NVIDIA", address: "0x02fca66c1d1afb4e2a7884261eb00f63598a7436", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "TSLAB", name: "Tesla", address: "0x5b1910eaad6450e50f816082aa078c41f10c292f", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "AAPLB", name: "Apple", address: "0x431a3bee82e2ca41e49895cbece5bb0f76a89b7a", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "SPYB", name: "S&P 500 ETF", address: "0x7138b48df7d98d7e3cc221bfe7192d0a178182d8", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "QQQB", name: "Invesqo QQQ", address: "0x205812cdbed920aff76c6580abd681a46d11efc7", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "SPCXB", name: "SpaceX", address: "0xbe9d156892e55e7154bcd3cb0fea677f9d3103e1", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "MSTRB", name: "Strategy", address: "0xe87afb3076aeb0f9b14e368de8145ae6a2826a14", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "CRCLB", name: "Circle", address: "0x80f3d493ebce97e343c53d29a137942416b4ffc0", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "MUB", name: "Micron", address: "0xcdf2f3e0fa43c47a6662a91c9e4a7c5f69762699", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "SNDKB", name: "Sandisk", address: "0x3ee4df61bd4f867e349beae8bfe07bc31b4850fb", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "GMEB", name: "GameStop", address: "0x46ceefda28dd7207059ed19b0acdc026955bb15c", decimals: 18, category: "stocks", feeEnabled: true },
+  { symbol: "BNCB", name: "CEA Industries", address: "0x4902c5ebc598265ed2212b559b042de8a5eeec3f", decimals: 18, category: "stocks", feeEnabled: true },
+  // BNB Memes & Community Tokens (11; note FLOKI & BABYDOGE are 9 decimals!)
+  { symbol: "PEPE", name: "Pepe", address: "0x25d887ce7a35172c62febfd67a1856f20faebb00", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "币安人生", name: "BinanceLife", address: "0x924fa68a0fc644485b8df8abfa0a41c2e7744444", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "MUBARAK", name: "Mubarak", address: "0x5c85d6c6825ab4032337f11ee92a72df936b46f6", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "BROCCOLI", name: "Broccoli", address: "0x6d5ad1592ed9d6d1df9b93c793ab759573ed6714", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "CHEEMS", name: "Cheems", address: "0x0df0587216a4a1bb7d5082fdc491d93d2dd4b413", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "$BANANA", name: "Banana For Scale", address: "0x3d4f0513e8a29669b960f9dbca61861548a9a760", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "TUT", name: "Tutorial", address: "0xcaae2a2f939f51d97cdfa9a86e79e3f085b799f3", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "哈基米", name: "Hajimi", address: "0x82ec31d69b3c289e541b50e30681fd1acad24444", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "龙虾", name: "Lobster", address: "0xeccbb861c0dda7efd964010085488b69317e4444", decimals: 18, category: "memes", feeEnabled: true },
+  { symbol: "FLOKI", name: "Floki", address: "0xfb5b838b6cfeedc2873ab27866079ac55363d37e", decimals: 9, category: "memes", feeEnabled: true },
+  { symbol: "BABYDOGE", name: "Baby Doge Coin", address: "0xc748673057861a797275cd8a068abb95a902e8de", decimals: 9, category: "memes", feeEnabled: true },
+]);
 
 /**
  * Hardcoded BSC mainnet pins cross-checked against `/configuration/all` on every live session.
@@ -71,17 +128,21 @@ export const LIVE_BSC_PINS: LiveChainPins = Object.freeze({
       name: "Tether USD",
       address: "0x55d398326f99059ff775485246999027b3197955" as `0x${string}`,
       decimals: 18 as const,
+      category: "stablecoins" as const,
+      feeEnabled: true,
     },
     USDC: {
       symbol: "USDC" as const,
       name: "USD Coin",
       address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d" as `0x${string}`,
       decimals: 18 as const,
+      category: "stablecoins" as const,
+      feeEnabled: true,
     },
   },
 } satisfies LiveChainPins);
 
-/** Live Beta safety caps (all in exact 18-decimal units). */
+/** Live Beta safety caps (all in exact 18-decimal stablecoin units). */
 export const LIVE_DECIMALS = 18 as const;
 export const LIVE_ONE_TOKEN = 10n ** 18n;
 export const MAX_LIVE_PACKET_TOKENS = 25n;
@@ -101,13 +162,138 @@ export const LIVE_MAX_SHARES = 16 as const;
 /** Permit2 signature lifetime: 30 minutes. */
 export const LIVE_PERMIT_TTL_SECONDS = 30 * 60;
 
-/** Build-time snapshot of BSC AnomaPay V2 anonymity set (avoids runtime IP leak to third-party explorers). */
+/** Looks up an official BSC AnomaPay asset by symbol (case-insensitive for ASCII symbols, exact for Unicode). */
+export function findBscAssetBySymbol(
+  symbol: string,
+  catalog: readonly LiveTokenPin[] = BSC_OFFICIAL_ASSETS,
+): LiveTokenPin | undefined {
+  const s = symbol.trim();
+  if (!s) return undefined;
+  return (
+    catalog.find(t => t.symbol === s) ??
+    catalog.find(t => t.symbol.toLowerCase() === s.toLowerCase())
+  );
+}
+
+/** Looks up an official BSC AnomaPay asset by contract address (case-insensitive). */
+export function findBscAssetByAddress(
+  address: string,
+  catalog: readonly LiveTokenPin[] = BSC_OFFICIAL_ASSETS,
+): LiveTokenPin | undefined {
+  const clean = address.trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(clean)) return undefined;
+  return catalog.find(t => t.address.toLowerCase() === clean);
+}
+
+/** Infers consumer category for any token returned dynamically by `/configuration/all`. */
+export function classifyAssetCategory(symbol: string, address: string): AssetCategory {
+  const pinned = findBscAssetByAddress(address) ?? findBscAssetBySymbol(symbol);
+  if (pinned?.category) return pinned.category;
+  const upper = symbol.toUpperCase();
+  if (upper.includes("USD")) return "stablecoins";
+  if (upper.endsWith("B") && upper.length >= 3 && upper.length <= 6 && upper !== "WBNB") return "stocks";
+  if (["XAUM", "XAN", "WBNB", "ETH", "BTCB", "LINK", "UNI", "AAVE", "WLFI"].includes(upper)) return "gold_defi";
+  return "memes";
+}
+
+/**
+ * Merges live BSC `feeEnabled: true` tokens from `GET /configuration/all` with the static safe cache.
+ * Preserves exact `decimals` per token (fail-closed: ignores malformed entries or non-integer decimals).
+ */
+export function mergeRemoteBscAssets(
+  remote: RemoteBscConfigLike | undefined,
+  fallbackCatalog: readonly LiveTokenPin[] = BSC_OFFICIAL_ASSETS,
+): LiveTokenPin[] {
+  if (!remote || !remote.enabled || remote.chain !== "bsc" || remote.chainId !== 56 || !Array.isArray(remote.tokens)) {
+    return [...fallbackCatalog];
+  }
+  const byAddr = new Map<string, LiveTokenPin>();
+  // Preserve curated category ordering first for known pinned tokens that remain enabled remotely
+  const remoteByAddr = new Map<string, RemoteBscTokenLike>();
+  for (const rt of remote.tokens) {
+    if (
+      !rt ||
+      typeof rt.symbol !== "string" ||
+      typeof rt.address !== "string" ||
+      !/^0x[0-9a-fA-F]{40}$/.test(rt.address) ||
+      typeof rt.decimals !== "number" ||
+      !Number.isInteger(rt.decimals) ||
+      rt.decimals < 0 ||
+      rt.decimals > 36 ||
+      rt.feeEnabled === false
+    ) {
+      continue;
+    }
+    remoteByAddr.set(rt.address.toLowerCase(), rt);
+  }
+  if (remoteByAddr.size === 0) return [...fallbackCatalog];
+
+  for (const pinned of fallbackCatalog) {
+    const key = pinned.address.toLowerCase();
+    const rt = remoteByAddr.get(key);
+    if (rt && rt.decimals === pinned.decimals) {
+      byAddr.set(key, {
+        ...pinned,
+        name: typeof rt.name === "string" && rt.name.trim() ? rt.name.trim() : pinned.name,
+        feeEnabled: true,
+      });
+    }
+  }
+  // Append any newly listed official feeEnabled BSC assets from `/configuration/all`
+  for (const [key, rt] of remoteByAddr.entries()) {
+    if (byAddr.has(key)) continue;
+    byAddr.set(key, {
+      symbol: rt.symbol.trim(),
+      name: typeof rt.name === "string" && rt.name.trim() ? rt.name.trim() : rt.symbol.trim(),
+      address: rt.address.toLowerCase() as `0x${string}`,
+      decimals: rt.decimals,
+      category: classifyAssetCategory(rt.symbol, rt.address),
+      feeEnabled: true,
+    });
+  }
+  return [...byAddr.values()];
+}
+
+/** Returns token-appropriate quantization quantum (0.01 for stablecoins; 10^(decimals-4) for high-price assets like XAUM/stocks; 1 whole token for 9-dec memes). */
+export function quantumForAsset(token: LiveTokenPin): bigint {
+  if (token.category === "stablecoins") {
+    return token.decimals >= 2 ? 10n ** BigInt(token.decimals - 2) : 1n;
+  }
+  if (token.decimals === 9) {
+    // FLOKI / BABYDOGE: quantize to 1 whole token (10^9 base units)
+    return 10n ** 9n;
+  }
+  if (token.category === "stocks" || token.symbol === "XAUM" || token.symbol === "ETH" || token.symbol === "WBNB") {
+    // Allow fractional shares down to 0.0001 (e.g. 0.005 XAUM or 0.01 NVDAB)
+    return token.decimals >= 4 ? 10n ** BigInt(token.decimals - 4) : 1n;
+  }
+  return token.decimals >= 2 ? 10n ** BigInt(token.decimals - 2) : 1n;
+}
+
+/** Returns sensible per-share minimum floor in raw base units for a given official BSC token. */
+export function minShareUnitsForAsset(token: LiveTokenPin): bigint {
+  if (token.symbol === "USDT" || token.symbol === "USDC" || token.symbol === "USD1" || token.symbol === "USDe") {
+    return LIVE_MIN_SHARE_UNITS; // 0.05 stablecoin
+  }
+  if (token.decimals === 9) {
+    return 10n * (10n ** 9n); // 10 tokens (9 decimals)
+  }
+  if (token.symbol === "XAUM" || token.symbol === "ETH") {
+    return 10n ** BigInt(token.decimals - 4); // 0.0001 XAUM/ETH
+  }
+  if (token.category === "stocks" || token.symbol === "WBNB") {
+    return 10n ** BigInt(token.decimals - 3); // 0.001 stock/WBNB
+  }
+  return 10n ** BigInt(Math.max(0, token.decimals - 2)); // 0.01 token
+}
+
+/** Build-time snapshot of BSC AnomaPay V2 network activity (avoids runtime IP leak to third-party explorers). */
 export const ANONYMITY_SET_SNAPSHOT = Object.freeze({
-  capturedAt: "2026-12-24",
+  capturedAt: "2026-12-30",
   source: "Gnoma Explorer (exploreanoma.com/api/v2/overview) BSC Mainnet chainId 56 snapshot",
-  totalProtocolTxs: 602,
-  totalShieldedTags: 2356,
-  recent24hTxs: 10,
+  totalProtocolTxs: 714,
+  totalShieldedTags: 2951,
+  recent24hTxs: 16,
   measuredSplitFeeUsdt: {
     tier4: "0.0144",
     tier8: "0.0175",
@@ -161,6 +347,14 @@ export function evaluateAdapterHealth(reads: {
   return { ok: true, verifierSelector: sel4 };
 }
 
+export interface RemoteBscTokenLike {
+  symbol: string;
+  name?: string;
+  address: string;
+  decimals: number;
+  feeEnabled?: boolean;
+}
+
 export interface RemoteBscConfigLike {
   chain: string;
   chainId: number;
@@ -172,7 +366,7 @@ export interface RemoteBscConfigLike {
   feeEncryptionPk: string;
   feeAuthorityPk: string;
   feeNullifierKeyCommitment: string;
-  tokens: { symbol: string; address: string; decimals: number }[];
+  tokens: RemoteBscTokenLike[];
   settings?: { maxResources?: number };
 }
 
@@ -181,6 +375,8 @@ export interface VerifiedLiveConfig {
   token: LiveTokenPin;
   feePublicKeys: UserPublicKeys;
   maxResources: number;
+  /** All official feeEnabled BSC tokens verified from `/configuration/all` merged with static cache. */
+  allBscAssets: LiveTokenPin[];
 }
 
 export class LiveConfigError extends Error {
@@ -194,11 +390,12 @@ const eqAddr = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerC
 
 /**
  * Cross-checks remote `/configuration/all` BSC entry AND on-chain ERC-20 `decimals()` against pinned values.
+ * Supports both USDT/USDC and all 35 official BSC `feeEnabled: true` assets (gold, stocks, memes, DeFi).
  * Throws LiveConfigError on any mismatch (fail-closed).
  */
 export function verifyLiveConfig(
   remote: RemoteBscConfigLike | undefined,
-  tokenSymbol: "USDT" | "USDC",
+  tokenSymbolOrPin: string | LiveTokenPin,
   onchainDecimals: number,
   pins: LiveChainPins = LIVE_BSC_PINS,
 ): VerifiedLiveConfig {
@@ -217,14 +414,29 @@ export function verifyLiveConfig(
     throw new LiveConfigError("Remote transferLogicVerifyingKey does not match pinned verifying key.");
   }
 
-  const tokenPin = pins.tokens[tokenSymbol];
+  const allBscAssets = mergeRemoteBscAssets(remote);
+  let tokenPin: LiveTokenPin | undefined;
+  if (typeof tokenSymbolOrPin === "string") {
+    if (tokenSymbolOrPin === "USDT" || tokenSymbolOrPin === "USDC") {
+      tokenPin = pins.tokens[tokenSymbolOrPin];
+    } else {
+      tokenPin = findBscAssetBySymbol(tokenSymbolOrPin, allBscAssets) ?? findBscAssetBySymbol(tokenSymbolOrPin, BSC_OFFICIAL_ASSETS);
+    }
+  } else {
+    tokenPin = tokenSymbolOrPin;
+  }
+
+  if (!tokenPin) {
+    throw new LiveConfigError(`Unknown BSC token: ${typeof tokenSymbolOrPin === "string" ? tokenSymbolOrPin : "invalid"}`);
+  }
+
   const remoteToken = remote.tokens.find(t => eqAddr(t.address, tokenPin.address));
-  if (!remoteToken) {
-    throw new LiveConfigError(`Pinned token ${tokenSymbol} (${tokenPin.address}) not whitelisted on backend.`);
+  if (!remoteToken || remoteToken.feeEnabled === false) {
+    throw new LiveConfigError(`Token ${tokenPin.symbol} (${tokenPin.address}) is not whitelisted with feeEnabled on backend.`);
   }
   if (remoteToken.decimals !== tokenPin.decimals || onchainDecimals !== tokenPin.decimals) {
     throw new LiveConfigError(
-      `Token decimals mismatch for ${tokenSymbol}: pinned=${tokenPin.decimals}, remote=${remoteToken.decimals}, onchain=${onchainDecimals}.`,
+      `Token decimals mismatch for ${tokenPin.symbol}: pinned=${tokenPin.decimals}, remote=${remoteToken.decimals}, onchain=${onchainDecimals}.`,
     );
   }
 
@@ -261,6 +473,7 @@ export function verifyLiveConfig(
     token: tokenPin,
     feePublicKeys,
     maxResources: remote.settings?.maxResources ?? 50,
+    allBscAssets,
   };
 }
 

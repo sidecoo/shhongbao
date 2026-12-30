@@ -505,7 +505,7 @@ export interface BuildLiveSplitArgs {
   amounts: bigint[];
   feeAmount: bigint;
   feePublicKeys: UserPublicKeys;
-  /** Pad total created outputs to `{4, 8, 16, 32}` using throwaway 1-wei padding outputs (Opus B1 fix). */
+  /** Pad total created outputs to `{4, 8, 16, 32}` using throwaway 1-wei padding outputs. */
   pad: boolean;
   /** Optional hard fee cap override (defaults to `MAX_LIVE_SPLIT_FEE_UNITS`; H1 fix). */
   maxFeeAmount?: bigint;
@@ -525,7 +525,7 @@ export interface BuildLiveSplitResult {
 
 /**
  * Splits a settled Live root resource into `N` share resources + optional fee output + optional throwaway
- * padding outputs (`1 wei` each + any leftover buffer wei) so `change === 0` NEVER throws (Opus B1 fix).
+ * padding outputs (`1 wei` each + any leftover buffer wei) so `change === 0` NEVER throws.
  * Uses deterministic `randSeed` derived from `S` for shares and padding outputs (C2/M1/L9 fix).
  */
 export function buildLiveSplitParameters(args: BuildLiveSplitArgs): BuildLiveSplitResult {

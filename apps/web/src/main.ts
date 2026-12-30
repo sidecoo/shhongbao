@@ -15,9 +15,9 @@ type RouteId = "send" | "claim" | "visibility" | "evidence";
 
 const ROUTE_TITLES: Record<RouteId, string> = {
   send: "Send Red Packet | Shhongbao",
-  claim: "Claim & Recovery | Shhongbao",
+  claim: "Open & Claim | Shhongbao",
   visibility: "Who Can See What | Shhongbao",
-  evidence: "Evidence & SDK Patch | Shhongbao",
+  evidence: "Mainnet Proofs & SDK | Shhongbao",
 };
 
 const engine = new ShhongbaoEngine();
@@ -30,16 +30,27 @@ let locale: Locale = loadInitialLocale();
 let currentRoute: RouteId = "send";
 let bootError: string | null = null;
 let booted = false;
+let inspectSeq = 0;
 
 if (typeof document !== "undefined") {
   document.documentElement.lang = locale;
+}
+
+// Viewport ergonomics if opened inside Telegram's in-app webview (zero external SDK, zero chat_id reads).
+if (typeof window !== "undefined") {
+  const tg = (window as unknown as { Telegram?: { WebApp?: { ready?: () => void; expand?: () => void } } }).Telegram;
+  try {
+    tg?.WebApp?.ready?.();
+    tg?.WebApp?.expand?.();
+  } catch {
+    // ignore
+  }
 }
 
 function parseLocation(): { route: RouteId; capturedFragment?: string; isCompactLive?: boolean } {
   const path = window.location.pathname;
   const hash = window.location.hash;
 
-  // Check for v2 compact live link: /c#v2.…, #/c#v2.…, #/c#v2p.…, #/claim#v2.…, or #/claim#v2p.… (L1 fix)
   const rawAfterC = path.endsWith("/c") && hash.length > 1
     ? hash.slice(1)
     : hash.startsWith("#/c#")
@@ -69,18 +80,24 @@ function parseLocation(): { route: RouteId; capturedFragment?: string; isCompact
 }
 
 async function inspectCapturedFragment(fragment: string, isCompactLive = false): Promise<void> {
+  const reqId = ++inspectSeq;
   if (isCompactLive) {
     engine.config.mode = "live";
     liveClaimState.linkInput = "";
+    liveClaimState.inspected = null; // Clear previous packet immediately so stale UI never lingers
+    liveClaimState.pendingPassphraseFragment = null;
     liveClaimState.error = null;
     liveClaimState.busy = true;
     renderShell();
     try {
-      liveClaimState.inspected = await inspectLivePacket(fragment, {
+      const inspected = await inspectLivePacket(fragment, {
         workerUrl: engine.config.workerUrl || DEFAULT_LIVE_WORKER_URL,
       });
+      if (reqId !== inspectSeq) return;
+      liveClaimState.inspected = inspected;
       liveClaimState.pendingPassphraseFragment = null;
     } catch (err) {
+      if (reqId !== inspectSeq) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === "PASSPHRASE_REQUIRED") {
         liveClaimState.pendingPassphraseFragment = fragment;
@@ -90,19 +107,25 @@ async function inspectCapturedFragment(fragment: string, isCompactLive = false):
         liveClaimState.error = msg;
       }
     } finally {
-      liveClaimState.busy = false;
-      renderShell();
+      if (reqId === inspectSeq) {
+        liveClaimState.busy = false;
+        renderShell();
+      }
     }
     return;
   }
 
   // Legacy v1 simulated link: hold only in JS memory (SHB-M02).
   claimState.linkInput = "";
+  claimState.inspected = null;
   claimState.fragmentStrippedNotice = true;
   claimState.error = null;
   try {
-    claimState.inspected = await engine.inspectPacket(fragment);
+    const inspected = await engine.inspectPacket(fragment);
+    if (reqId !== inspectSeq) return;
+    claimState.inspected = inspected;
   } catch (err) {
+    if (reqId !== inspectSeq) return;
     claimState.inspected = null;
     claimState.error = err instanceof Error ? err.message : String(err);
   }
@@ -168,29 +191,24 @@ function renderShell(): void {
     </header>
 
     <main id="main-content" class="main-shell">
-      <div class="honesty-ribbon" role="note">
-        <span>${esc(isLive ? t(locale, "ribbonLive") : t(locale, "ribbonSim"))}</span>
-        <div style="display:flex;gap:0.4rem;flex:none;">
-          <button type="button" id="quick-mode-toggle-btn" class="btn btn-primary btn-sm">
-            ${esc(isLive ? t(locale, "modeSim") : t(locale, "modeLive"))}
-          </button>
-          <button type="button" id="ribbon-settings-btn" class="btn btn-sm">${esc(t(locale, "settingsBtn"))}</button>
-        </div>
-      </div>
-
       ${
         bootError
-          ? `<div class="notice notice-err" role="alert">Failed to initialize AnomaPay SDK WASM: ${esc(bootError)}</div>`
-          : !booted
-            ? `<div class="sheet"><p class="mono" style="margin:0;">Initializing @anomaorg/anoma-app-sdk 2.0.1 WASM &amp; cryptographic keyrings…</p></div>`
-            : `<div id="view-root"></div>`
+          ? `<div class="notice notice-err" role="alert" style="margin-bottom:1rem;">Failed to initialize AnomaPay SDK WASM: ${esc(bootError)}</div>`
+          : ""
       }
+      <div id="view-root"></div>
     </main>
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span><strong>Shhongbao</strong> · Private Red Packets on AnomaPay (BNB Smart Chain) · Pure static build, zero external CDNs · <a href="https://youtu.be/hlk9t-Od8is" target="_blank" rel="noopener noreferrer">Demo Video ↗</a> · <a href="https://github.com/sidecoo/shhongbao" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <a href="/llms.txt">llms.txt</a></span>
-        <span class="mono">PA v2.0.2: 0x96F77C…053b · Core Mutation: 97.87% · BSC Mainnet Settled</span>
+        <span><strong>Shhongbao</strong> · ${esc(isLive ? t(locale, "footerModeLive") : t(locale, "footerModeSim"))} · <a href="https://youtu.be/hlk9t-Od8is" target="_blank" rel="noopener noreferrer">Demo Video ↗</a> · <a href="https://github.com/sidecoo/shhongbao" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <a href="/llms.txt">llms.txt</a></span>
+        <div class="footer-mode-strip">
+          <span class="mono">PA v2.0.2: 0x96F77C…053b · Durable Sync (0 Gap)</span>
+          <button type="button" id="quick-mode-toggle-btn" class="btn btn-sm">
+            ${esc(isLive ? t(locale, "footerSwitchSim") : t(locale, "footerSwitchLive"))}
+          </button>
+          <button type="button" id="footer-settings-btn" class="btn btn-sm">${esc(t(locale, "settingsBtn"))}</button>
+        </div>
       </div>
     </footer>
 
@@ -233,7 +251,7 @@ function renderShell(): void {
   if (dialog) attachLightDismissFallback(dialog);
   const openDialog = () => dialog?.showModal();
   document.getElementById("open-settings-btn")?.addEventListener("click", openDialog);
-  document.getElementById("ribbon-settings-btn")?.addEventListener("click", openDialog);
+  document.getElementById("footer-settings-btn")?.addEventListener("click", openDialog);
   document.getElementById("close-settings-x")?.addEventListener("click", () => dialog?.close());
   document.getElementById("cancel-settings-btn")?.addEventListener("click", () => dialog?.close());
 
@@ -245,7 +263,7 @@ function renderShell(): void {
 
   document.getElementById("quick-mode-toggle-btn")?.addEventListener("click", () => {
     engine.config.mode = engine.config.mode === "live" ? "simulated" : "live";
-    announce(`Switched to ${engine.config.mode === "live" ? "Live BSC Mainnet" : "Simulated Studio"}.`);
+    announce(`Switched to ${engine.config.mode === "live" ? "Live BSC Mainnet" : "Offline Sandbox"}.`);
     renderShell();
   });
 
@@ -263,16 +281,16 @@ function renderShell(): void {
       requiredConfirmations: Number.isFinite(conf) && conf >= 1 ? conf : 15,
     };
     dialog?.close();
-    announce(`Mode switched to ${mode === "live" ? "Live BSC Mainnet (Permit2)" : "Simulated Studio"}.`);
+    announce(`Mode switched to ${mode === "live" ? "Live BSC Mainnet (Permit2)" : "Offline Sandbox"}.`);
     renderShell();
   });
 
-  if (!booted) return;
   const viewRoot = document.getElementById("view-root");
   if (!viewRoot) return;
 
+  // Render Live consumer views IMMEDIATELY before SDK WASM finishes loading (zero waiting wall!)
   if (currentRoute === "send") {
-    if (isLive) {
+    if (isLive || !booted) {
       renderLiveSendView(
         viewRoot,
         liveSendState,
@@ -285,6 +303,7 @@ function renderShell(): void {
         },
         renderShell,
         engine.config.workerUrl,
+        { wasmReady: booted },
       );
     } else {
       renderSendView(
@@ -300,7 +319,7 @@ function renderShell(): void {
       );
     }
   } else if (currentRoute === "claim") {
-    if (isLive) {
+    if (isLive || !booted) {
       renderLiveClaimView(
         viewRoot,
         liveClaimState,
@@ -321,10 +340,10 @@ function renderShell(): void {
 async function boot(): Promise<void> {
   const initial = parseLocation();
   currentRoute = initial.route;
+  // Paint festive consumer hero & UI immediately on frame 1 (before WASM resolves)
   renderShell();
   try {
     await engine.init();
-    // Default the production web app directly into Live BSC Mainnet mode (never stale Simulated Studio).
     engine.config.mode = initial.capturedFragment && !initial.isCompactLive ? "simulated" : "live";
     booted = true;
     if (initial.capturedFragment) {

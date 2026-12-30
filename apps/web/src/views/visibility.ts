@@ -12,7 +12,7 @@ export interface VisibilityViewState {
 }
 
 export function createInitialVisibilityState(): VisibilityViewState {
-  return { selectedRoleId: "prover" }; // Default spotlight on our honest differentiator: Prover Witness boundary!
+  return { selectedRoleId: "public" }; // Lead with what public BscScan observers CANNOT see; Prover boundary stays 1 click away!
 }
 
 function cellState(fact: VisibilityFact, actor: string): { kind: "visible" | "granted" | "hidden"; label: string } {

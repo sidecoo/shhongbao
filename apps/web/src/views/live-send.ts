@@ -1,20 +1,26 @@
 import {
   ANONYMITY_SET_SNAPSHOT,
+  BSC_OFFICIAL_ASSETS,
   HISTORICAL_BSC_FORWARDER_SNAPSHOT,
   LIVE_BSC_PINS,
-  LIVE_DECIMALS,
   LIVE_MAX_SHARES,
-  LIVE_MIN_SHARE_UNITS,
-  LIVE_RANDOM_QUANTUM,
   MAX_LIVE_PACKET_UNITS,
   buildFallbackAnonymitySnapshot,
   encryptLiveRecoveryPack,
   evaluateAmountKAnonymity,
+  findBscAssetBySymbol,
   formatUnits,
+  minShareUnitsForAsset,
   parseUnits,
+  quantumForAsset,
   type AnonymityStatsSnapshot,
+  type AssetCategory,
+  type DistributionKind,
+  type EnvelopeTheme,
+  type LiveTokenPin,
   type SplitMode,
 } from "@anomapay/core";
+import { TransferLogic, initSdk } from "@anomaorg/anoma-app-sdk";
 import { t, type Locale } from "../i18n/index.js";
 import {
   bindSampleHeroEvents,
@@ -23,12 +29,19 @@ import {
   type SampleHeroState,
 } from "./sample-hero.js";
 import {
+  bindTrackChallengeEvents,
+  createInitialTrackChallengeState,
+  renderTrackChallengeHtml,
+  type TrackChallengeState,
+} from "./track-challenge.js";
+import {
   DEFAULT_LIVE_WORKER_URL,
   abortLivePendingRootToWallet,
   buildEmergencyRecoveryJson,
   conservativeSplitFeeBufferWei,
   executeLiveSend,
   executeStep2Split,
+  fetchLiveBscAssets,
   fetchVerifiedLiveConfig,
   fetchWorkerAnonymityStats,
   formatLiveError,
@@ -51,15 +64,25 @@ import {
   type DiscoveredWallet,
 } from "../live/wallet.js";
 import { announce, copyToClipboard, esc, triggerDownload } from "../ui-helpers.js";
-import { TransferLogic, initSdk } from "@anomaorg/anoma-app-sdk";
+
+export interface BatchRecipientItem {
+  name: string;
+  amount: string;
+  shareUrl?: string;
+}
 
 export interface LiveSendState {
   wallets: DiscoveredWallet[];
   walletsScanned: boolean;
   selectedWalletId: string | null;
   connectedAddress: `0x${string}` | null;
-  tokenSymbol: "USDT" | "USDC";
+  assetsCatalog: LiveTokenPin[];
+  assetsSource: "live-api" | "static-cache";
+  assetsLoaded: boolean;
+  tokenSymbol: string;
   tokenBalance: bigint | null;
+  distribution: DistributionKind;
+  theme: EnvelopeTheme;
   mode: SplitMode;
   totalInput: string;
   count: number;
@@ -68,6 +91,9 @@ export interface LiveSendState {
   message: string;
   passphrase: string;
   revealPassphrase: boolean;
+  batchCsvInput: string;
+  batchQueue: BatchRecipientItem[];
+  activeBatchIdx: number | null;
   busy: boolean;
   progressStage: string | null;
   progressDetail: string | null;
@@ -81,6 +107,7 @@ export interface LiveSendState {
   cardVisualNonce: string;
   cardExportError: string | null;
   sampleHero: SampleHeroState;
+  trackChallenge: TrackChallengeState;
   backupPassphrase: string;
   backupExportError: string | null;
 }
@@ -91,16 +118,24 @@ export function createInitialLiveSendState(): LiveSendState {
     walletsScanned: false,
     selectedWalletId: null,
     connectedAddress: null,
+    assetsCatalog: [...BSC_OFFICIAL_ASSETS],
+    assetsSource: "static-cache",
+    assetsLoaded: false,
     tokenSymbol: "USDT",
     tokenBalance: null,
+    distribution: "individual",
+    theme: "lunar",
     mode: "equal",
     totalInput: "1.00",
-    count: 4,
+    count: 1,
     minInput: "0.05",
     pad: true,
-    message: "Happy Year of the Horse — Shhongbao Live",
+    message: "Happy Year of the Horse (2027) — Shhongbao",
     passphrase: "",
     revealPassphrase: false,
+    batchCsvInput: "Alice, 1.00\nBob, 1.00\nCarol, 2.00",
+    batchQueue: [],
+    activeBatchIdx: null,
     busy: false,
     progressStage: null,
     progressDetail: null,
@@ -114,19 +149,57 @@ export function createInitialLiveSendState(): LiveSendState {
     cardVisualNonce: randomVisualSealNonce(),
     cardExportError: null,
     sampleHero: createInitialSampleHeroState(),
+    trackChallenge: createInitialTrackChallengeState(),
     backupPassphrase: "",
     backupExportError: null,
   };
 }
 
-function isNonRoundAmount(units: bigint): boolean {
-  const one = 10n ** 18n;
+function isNonRoundAmount(units: bigint, decimals: number): boolean {
+  const one = 10n ** BigInt(decimals);
   return units % one !== 0n;
 }
 
 function buildInviteCardText(res: LiveSendResult): string {
   const pwLine = res.passphraseProtected ? "\nPassphrase required (ask sender out-of-band)." : "";
-  return `🧧 Shhongbao Private Red Packet (AnomaPay · BSC)\n${res.amounts.length} shielded share${res.amounts.length > 1 ? "s" : ""} ready to claim with zero BNB gas.${pwLine}\nOpen: ${res.shareUrl}`;
+  const distLine = res.distribution === "individual" ? "Personal 1-to-1 exclusive gift" : `${res.amounts.length} shielded shares`;
+  return `🧧 Shhongbao Private Red Packet (${res.tokenSymbol} · AnomaPay on BSC)\n${distLine} — claim with 0 BNB gas & $0.00 shielded fee.${pwLine}\nOpen: ${res.shareUrl}`;
+}
+
+function buildTelegramShareUrl(res: LiveSendResult): string {
+  const text = `🧧 Private ${res.tokenSymbol} Red Packet on AnomaPay (0 BNB gas, zero wallet needed)${res.passphraseProtected ? " · Passphrase protected" : ""}`;
+  return `https://t.me/share/url?url=${encodeURIComponent(res.shareUrl)}&text=${encodeURIComponent(text)}`;
+}
+
+export function parseBatchCsv(raw: string): BatchRecipientItem[] {
+  return raw
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const parts = line.split(/[,\t]+/).map(p => p.trim());
+      if (parts.length < 2) return null;
+      const name = parts[0]!.slice(0, 32);
+      const amount = parts[1]!;
+      if (!name || !/^\d+(?:\.\d+)?$/.test(amount)) return null;
+      return { name, amount };
+    })
+    .filter((x): x is BatchRecipientItem => x !== null)
+    .slice(0, 20);
+}
+
+function groupAssetsByCategory(catalog: readonly LiveTokenPin[]): Record<AssetCategory, LiveTokenPin[]> {
+  const groups: Record<AssetCategory, LiveTokenPin[]> = {
+    stablecoins: [],
+    gold_defi: [],
+    stocks: [],
+    memes: [],
+  };
+  for (const asset of catalog) {
+    const cat = asset.category ?? "memes";
+    groups[cat].push(asset);
+  }
+  return groups;
 }
 
 export function renderLiveSendView(
@@ -137,41 +210,55 @@ export function renderLiveSendView(
   onOpenClaim: (fragment: string) => void,
   onRerender: () => void,
   workerUrl: string = DEFAULT_LIVE_WORKER_URL,
+  opts: { wasmReady?: boolean } = {},
 ): void {
   const pendingLock: LivePendingRecord | null = loadLiveLock();
-  const totalUnits = parseUnits(state.totalInput, LIVE_DECIMALS);
-  const minUnits = parseUnits(state.minInput, LIVE_DECIMALS);
-  const splitBuffer = conservativeSplitFeeBufferWei(state.count, state.pad);
+  const activeToken: LiveTokenPin =
+    findBscAssetBySymbol(state.tokenSymbol, state.assetsCatalog) ?? LIVE_BSC_PINS.tokens.USDT;
+  const tokDecimals = activeToken.decimals;
+  const tokQuantum = quantumForAsset(activeToken);
+  const tokMinFloor = minShareUnitsForAsset(activeToken);
+  const effectiveCount = state.distribution === "individual" ? 1 : Math.max(2, state.count);
+
+  const totalUnits = parseUnits(state.totalInput, tokDecimals);
+  const minUnits = parseUnits(state.minInput, tokDecimals);
+  const splitBuffer = conservativeSplitFeeBufferWei(effectiveCount, state.pad, activeToken);
   const wrapAmount = totalUnits !== undefined ? totalUnits + splitBuffer : undefined;
+
+  const isStable = activeToken.category === "stablecoins";
   const kAssessment =
-    totalUnits !== undefined && totalUnits > 0n
-      ? evaluateAmountKAnonymity(totalUnits, state.tokenSymbol, state.anonymityStats)
+    isStable && totalUnits !== undefined && totalUnits > 0n
+      ? evaluateAmountKAnonymity(totalUnits, activeToken.symbol, state.anonymityStats)
       : null;
+
   const previewCardSvg = renderOfflineRedPacketSvg({
     greeting: state.message,
-    tokenSymbol: state.lastResult ? state.lastResult.tokenSymbol : state.tokenSymbol,
-    shareCount: state.lastResult ? state.lastResult.amounts.length : Math.max(1, state.count),
+    tokenSymbol: state.lastResult ? state.lastResult.tokenSymbol : activeToken.symbol,
+    shareCount: state.lastResult ? state.lastResult.amounts.length : effectiveCount,
     passphraseProtected: state.lastResult ? state.lastResult.passphraseProtected : Boolean(state.passphrase.trim()),
+    theme: state.lastResult ? state.lastResult.theme : state.theme,
     visualNonce: state.cardVisualNonce,
   });
+
   const isLiveRadarHealthy = state.anonymityStats.source === "live-rpc" && !state.anonymityStats.degraded;
   const maxBucketK = Math.max(1, ...state.anonymityStats.buckets.map(b => b.k));
+  const groupedAssets = groupAssetsByCategory(state.assetsCatalog);
 
   let formError: string | null = null;
   if (totalUnits === undefined || totalUnits <= 0n) {
-    formError = "Enter a valid positive amount (up to 18 decimals).";
-  } else if (totalUnits % LIVE_RANDOM_QUANTUM !== 0n) {
-    formError = `Live amounts must be multiples of 0.01 ${state.tokenSymbol} to prevent 18-decimal uniqueness fingerprinting.`;
-  } else if (minUnits === undefined || minUnits < LIVE_MIN_SHARE_UNITS) {
-    formError = `Minimum share floor must be at least ${formatUnits(LIVE_MIN_SHARE_UNITS, LIVE_DECIMALS)} ${state.tokenSymbol}.`;
-  } else if (minUnits % LIVE_RANDOM_QUANTUM !== 0n) {
-    formError = `Minimum share floor must be a multiple of 0.01 ${state.tokenSymbol}.`;
-  } else if (state.count < 1 || state.count > LIVE_MAX_SHARES) {
+    formError = `Enter a valid positive ${activeToken.symbol} amount (up to ${tokDecimals} decimals).`;
+  } else if (totalUnits % tokQuantum !== 0n) {
+    formError = `Amount must be a multiple of ${formatUnits(tokQuantum, tokDecimals, { minFractionDigits: 0, maxFractionDigits: 4 })} ${activeToken.symbol}.`;
+  } else if (minUnits === undefined || minUnits < tokMinFloor) {
+    formError = `Minimum share floor for ${activeToken.symbol} must be at least ${formatUnits(tokMinFloor, tokDecimals, { minFractionDigits: 0, maxFractionDigits: 4 })} ${activeToken.symbol}.`;
+  } else if (minUnits % tokQuantum !== 0n) {
+    formError = `Minimum share floor must be a multiple of ${formatUnits(tokQuantum, tokDecimals, { minFractionDigits: 0, maxFractionDigits: 4 })} ${activeToken.symbol}.`;
+  } else if (effectiveCount < 1 || effectiveCount > LIVE_MAX_SHARES) {
     formError = `Share count must be between 1 and ${LIVE_MAX_SHARES}.`;
-  } else if (totalUnits < BigInt(state.count) * minUnits) {
-    formError = `Total must be at least ${state.count} × ${formatUnits(minUnits, LIVE_DECIMALS)} = ${formatUnits(BigInt(state.count) * minUnits, LIVE_DECIMALS)} ${state.tokenSymbol}.`;
-  } else if (wrapAmount && wrapAmount > MAX_LIVE_PACKET_UNITS) {
-    formError = `Live Beta cap is ${formatUnits(MAX_LIVE_PACKET_UNITS, LIVE_DECIMALS)} ${state.tokenSymbol} (including fee buffer).`;
+  } else if (totalUnits < BigInt(effectiveCount) * minUnits) {
+    formError = `Total must be at least ${effectiveCount} × ${formatUnits(minUnits, tokDecimals)} = ${formatUnits(BigInt(effectiveCount) * minUnits, tokDecimals)} ${activeToken.symbol}.`;
+  } else if (isStable && wrapAmount && wrapAmount > MAX_LIVE_PACKET_UNITS) {
+    formError = `Live Beta stablecoin cap is ${formatUnits(MAX_LIVE_PACKET_UNITS, tokDecimals)} ${activeToken.symbol} (including fee buffer).`;
   } else if (new TextEncoder().encode(state.message.trim()).length > 120) {
     formError = "Greeting exceeds 120 UTF-8 bytes for compact URL #fragment.";
   }
@@ -179,7 +266,9 @@ export function renderLiveSendView(
   const activeWallet = state.wallets.find(w => w.id === state.selectedWalletId) ?? state.wallets[0] ?? null;
 
   container.innerHTML = `
-    ${renderSampleHeroHtml(state.sampleHero, locale, state.anonymityStats)}
+    ${renderSampleHeroHtml(state.sampleHero, locale, state.anonymityStats, { wasmReady: opts.wasmReady })}
+
+    ${renderTrackChallengeHtml(state.trackChallenge, locale)}
 
     <header id="live-send-desk" class="page-header" style="margin-top:0.5rem;">
       <div>
@@ -192,8 +281,8 @@ export function renderLiveSendView(
         ${
           state.connectedAddress
             ? `<div class="mono" style="font-weight:700;font-size:0.95rem;">${esc(state.connectedAddress.slice(0, 8))}…${esc(state.connectedAddress.slice(-6))}</div>
-               <div class="stat-note num">${state.tokenBalance !== null ? `${esc(formatUnits(state.tokenBalance, LIVE_DECIMALS))} ${esc(state.tokenSymbol)}` : "Reading BSC balance…"} · Chain 56</div>`
-            : `<div class="stat-note" style="margin-top:0.25rem;">${state.wallets.length > 0 ? `${state.wallets.length} wallet(s) detected` : "Click Connect to scan EIP-6963 wallets"}</div>
+               <div class="stat-note num">${state.tokenBalance !== null ? `${esc(formatUnits(state.tokenBalance, tokDecimals))} ${esc(activeToken.symbol)}` : "Reading BSC balance…"} · Chain 56</div>`
+            : `<div class="stat-note" style="margin-top:0.25rem;">${state.wallets.length > 0 ? `${state.wallets.length} wallet(s) detected` : "Connect wallet to send on BSC Mainnet"}</div>
                <button type="button" id="live-connect-btn" class="btn btn-primary btn-sm" style="margin-top:0.55rem;" ${state.busy ? "disabled" : ""}>${esc(t(locale, "liveConnectBtn"))}</button>`
         }
       </div>
@@ -204,7 +293,7 @@ export function renderLiveSendView(
         ? `<section class="sheet sheet-caution" style="margin-bottom:1.25rem;" aria-labelledby="lock-heading">
             <h2 id="lock-heading" style="margin:0 0 0.4rem;">${esc(t(locale, "livePendingTitle"))}</h2>
             <p style="margin:0 0 0.65rem;font-size:0.88rem;color:var(--ink-2);">
-              Phase: <strong class="mono">${esc(pendingLock.phase)}</strong> · Wallet <code class="mono">${esc(pendingLock.wallet.slice(0, 10))}…</code> · Amount <strong class="mono">${esc(formatUnits(BigInt(pendingLock.wrapAmountWei), LIVE_DECIMALS))} ${esc(pendingLock.tokenSymbol)}</strong> · ${pendingLock.amounts.length} share(s)${pendingLock.hasPassphrase ? " · Passphrase-protected (#v2p.)" : ""}.
+              Phase: <strong class="mono">${esc(pendingLock.phase)}</strong> · Wallet <code class="mono">${esc(pendingLock.wallet.slice(0, 10))}…</code> · Amount <strong class="mono">${esc(formatUnits(BigInt(pendingLock.wrapAmountWei), pendingLock.tokenDecimals ?? 18))} ${esc(pendingLock.tokenSymbol)}</strong> · ${pendingLock.amounts.length} share(s)${pendingLock.hasPassphrase ? " · Passphrase-protected (#v2p.)" : ""}.
             </p>
             ${
               pendingLock.hasPassphrase && pendingLock.phase !== "READY_TO_BACKUP"
@@ -250,7 +339,54 @@ export function renderLiveSendView(
 
     <div class="desk-grid">
       <section class="sheet sheet-accent" aria-labelledby="live-form-heading">
-        <h2 id="live-form-heading">Live BSC Packet Setup</h2>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+          <h2 id="live-form-heading" style="margin:0;">${esc(t(locale, "liveDistTitle"))}</h2>
+          <span class="badge badge-hidden">${state.assetsCatalog.length} BSC Assets (${state.assetsSource === "live-api" ? "Live API" : "Verified Cache"})</span>
+        </div>
+
+        <div class="dist-grid" role="group" aria-label="${esc(t(locale, "liveDistTitle"))}">
+          <button type="button" class="dist-card ${state.distribution === "individual" ? "is-active" : ""}" data-dist="individual" aria-pressed="${state.distribution === "individual"}">
+            <strong>${esc(t(locale, "liveDistIndividualTitle"))}</strong>
+            <span class="field-hint">${esc(t(locale, "liveDistIndividualDesc"))}</span>
+          </button>
+          <button type="button" class="dist-card ${state.distribution === "group" ? "is-active" : ""}" data-dist="group" aria-pressed="${state.distribution === "group"}">
+            <strong>${esc(t(locale, "liveDistGroupTitle"))}</strong>
+            <span class="field-hint">${esc(t(locale, "liveDistGroupDesc"))}</span>
+          </button>
+        </div>
+
+        ${
+          state.distribution === "individual"
+            ? `<details class="tech-drawer" style="margin:0.85rem 0;">
+                <summary>${esc(t(locale, "liveBatchSummary"))}</summary>
+                <div class="tech-drawer-body">
+                  <p class="field-hint" style="margin:0 0 0.45rem;">${esc(t(locale, "liveBatchHint"))}</p>
+                  <textarea id="live-batch-csv" rows="3" class="mono" style="margin-bottom:0.5rem;">${esc(state.batchCsvInput)}</textarea>
+                  <div class="btn-row" style="margin-bottom:0.55rem;">
+                    <button type="button" id="live-parse-batch-btn" class="btn btn-sm">Load Recipient Queue</button>
+                  </div>
+                  ${
+                    state.batchQueue.length > 0
+                      ? `<div style="display:grid;gap:0.35rem;">
+                          ${state.batchQueue
+                            .map(
+                              (item, idx) => `<div class="sheet-inset" style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.65rem;font-size:0.82rem;">
+                                <span><strong>#${idx + 1} ${esc(item.name)}</strong> · <span class="mono">${esc(item.amount)} ${esc(activeToken.symbol)}</span></span>
+                                ${
+                                  item.shareUrl
+                                    ? `<button type="button" class="btn btn-sm copy-batch-link-btn" data-bidx="${idx}">✓ Copy Link</button>`
+                                    : `<button type="button" class="btn btn-sm ${state.activeBatchIdx === idx ? "btn-primary" : ""} load-batch-item-btn" data-bidx="${idx}">Prefill Form</button>`
+                                }
+                              </div>`,
+                            )
+                            .join("")}
+                        </div>`
+                      : ""
+                  }
+                </div>
+              </details>`
+            : ""
+        }
 
         ${
           state.wallets.length > 1 && !state.connectedAddress
@@ -269,44 +405,86 @@ export function renderLiveSendView(
             : ""
         }
 
-        <form id="live-send-form" class="form-grid" novalidate>
+        <form id="live-send-form" class="form-grid" style="margin-top:0.85rem;" novalidate>
           <div class="form-row">
             <div class="field">
               <label for="live-token">${esc(t(locale, "liveTokenLabel"))}</label>
               <select id="live-token" name="token">
-                <option value="USDT" ${state.tokenSymbol === "USDT" ? "selected" : ""}>USDT (BSC · 0x55d3…7955)</option>
-                <option value="USDC" ${state.tokenSymbol === "USDC" ? "selected" : ""}>USDC (BSC · 0x8ac7…580d)</option>
+                <optgroup label="${esc(t(locale, "liveAssetCategoryStable"))}">
+                  ${groupedAssets.stablecoins
+                    .map(a => `<option value="${esc(a.symbol)}" ${a.symbol === activeToken.symbol ? "selected" : ""}>${esc(a.symbol)} — ${esc(a.name)} (${a.decimals}d)</option>`)
+                    .join("")}
+                </optgroup>
+                <optgroup label="${esc(t(locale, "liveAssetCategoryGold"))}">
+                  ${groupedAssets.gold_defi
+                    .map(a => `<option value="${esc(a.symbol)}" ${a.symbol === activeToken.symbol ? "selected" : ""}>${esc(a.symbol)} — ${esc(a.name)} (${a.decimals}d)</option>`)
+                    .join("")}
+                </optgroup>
+                <optgroup label="${esc(t(locale, "liveAssetCategoryStocks"))}">
+                  ${groupedAssets.stocks
+                    .map(a => `<option value="${esc(a.symbol)}" ${a.symbol === activeToken.symbol ? "selected" : ""}>${esc(a.symbol)} — ${esc(a.name)} (${a.decimals}d)</option>`)
+                    .join("")}
+                </optgroup>
+                <optgroup label="${esc(t(locale, "liveAssetCategoryMemes"))}">
+                  ${groupedAssets.memes
+                    .map(a => `<option value="${esc(a.symbol)}" ${a.symbol === activeToken.symbol ? "selected" : ""}>${esc(a.symbol)} — ${esc(a.name)} (${a.decimals}d)</option>`)
+                    .join("")}
+                </optgroup>
               </select>
-            </div>
-            <div class="field">
-              <label for="live-mode">Split Mode</label>
-              <select id="live-mode" name="mode">
-                <option value="equal" ${state.mode === "equal" ? "selected" : ""}>Equal Split (Best Privacy)</option>
-                <option value="random" ${state.mode === "random" ? "selected" : ""}>Lucky Draw (0.01 Quantized Random)</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="field">
-              <label for="live-total">${esc(t(locale, "liveTotalLabel"))} (${esc(state.tokenSymbol)})</label>
-              <input id="live-total" name="total" type="text" inputmode="decimal" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.totalInput)}" required />
               <div class="btn-row" style="margin-top:0.35rem;">
-                ${["0.50", "1.00", "5.00", "10.00"]
-                  .map(p => `<button type="button" class="btn btn-sm preset-amt-btn" data-amt="${p}">${p}</button>`)
+                ${["USDT", "XAUM", "NVDAB", "TSLAB", "XAN", "WBNB"]
+                  .filter(s => Boolean(findBscAssetBySymbol(s, state.assetsCatalog)))
+                  .map(
+                    s => `<button type="button" class="btn btn-sm quick-asset-btn ${s === activeToken.symbol ? "btn-primary" : ""}" data-asset="${esc(s)}">${esc(s)}</button>`,
+                  )
                   .join("")}
               </div>
             </div>
+
             <div class="field">
-              <label for="live-count">${esc(t(locale, "liveCountLabel"))}</label>
-              <input id="live-count" name="count" type="number" min="1" max="${LIVE_MAX_SHARES}" step="1" value="${esc(state.count)}" required />
-              <span class="field-hint">${state.count === 1 ? "N=1 settles in 1 tx ($0 AnomaPay fee)" : `N=${state.count} uses 2-step Wrap ($0) → Split (~${esc(formatUnits(splitBuffer, LIVE_DECIMALS))} buffer)`}</span>
+              <label for="live-theme">${esc(t(locale, "liveThemeLabel"))}</label>
+              <select id="live-theme" name="theme">
+                <option value="lunar" ${state.theme === "lunar" ? "selected" : ""}>🧧 ${esc(t(locale, "heroThemeLunar"))}</option>
+                <option value="wedding" ${state.theme === "wedding" ? "selected" : ""}>💐 ${esc(t(locale, "heroThemeWedding"))}</option>
+                <option value="team" ${state.theme === "team" ? "selected" : ""}>🏆 ${esc(t(locale, "heroThemeTeam"))}</option>
+              </select>
+              ${
+                state.distribution === "group"
+                  ? `<label for="live-mode" style="margin-top:0.45rem;">Split Style</label>
+                     <select id="live-mode" name="mode">
+                       <option value="equal" ${state.mode === "equal" ? "selected" : ""}>Equal Split (Best Privacy)</option>
+                       <option value="random" ${state.mode === "random" ? "selected" : ""}>Lucky Draw (Quantized Random)</option>
+                     </select>`
+                  : `<span class="field-hint">1-to-1 exclusive link settles in 1 tx ($0.00 AnomaPay fee).</span>`
+              }
             </div>
           </div>
 
           <div class="form-row">
             <div class="field">
-              <label for="live-min">${esc(t(locale, "liveMinLabel"))} (${esc(state.tokenSymbol)})</label>
+              <label for="live-total">${esc(t(locale, "liveTotalLabel"))} (${esc(activeToken.symbol)})</label>
+              <input id="live-total" name="total" type="text" inputmode="decimal" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.totalInput)}" required />
+              ${
+                isStable
+                  ? `<div class="btn-row" style="margin-top:0.35rem;">
+                      ${["0.50", "1.00", "5.00", "10.00"]
+                        .map(p => `<button type="button" class="btn btn-sm preset-amt-btn" data-amt="${p}">${p}</button>`)
+                        .join("")}
+                    </div>`
+                  : `<span class="field-hint mono">${esc(activeToken.name)} · ${tokDecimals} decimals</span>`
+              }
+            </div>
+
+            <div class="field">
+              <label for="live-count">${esc(t(locale, "liveCountLabel"))}</label>
+              <input id="live-count" name="count" type="number" min="${state.distribution === "group" ? "2" : "1"}" max="${state.distribution === "individual" ? "1" : String(LIVE_MAX_SHARES)}" step="1" value="${esc(effectiveCount)}" ${state.distribution === "individual" ? "readonly" : ""} required />
+              <span class="field-hint">${effectiveCount === 1 ? "N=1 settles in 1 tx ($0.00 AnomaPay fee)" : `N=${effectiveCount} uses 2-step Wrap ($0) → Split (~${esc(formatUnits(splitBuffer, tokDecimals))} buffer)`}</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="field">
+              <label for="live-min">${esc(t(locale, "liveMinLabel"))} (${esc(activeToken.symbol)})</label>
               <input id="live-min" name="min" type="text" inputmode="decimal" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.minInput)}" required />
             </div>
             <div class="field">
@@ -324,13 +502,17 @@ export function renderLiveSendView(
             <span class="field-hint">${esc(t(locale, "livePassphraseHint"))}</span>
           </div>
 
-          <label class="checkbox-row" for="live-pad">
-            <input id="live-pad" type="checkbox" ${state.pad ? "checked" : ""} />
-            <span>
-              <strong>${esc(t(locale, "livePadLabel"))}</strong><br />
-              <span class="field-hint">${esc(t(locale, "livePadHint"))}</span>
-            </span>
-          </label>
+          ${
+            effectiveCount > 1
+              ? `<label class="checkbox-row" for="live-pad">
+                  <input id="live-pad" type="checkbox" ${state.pad ? "checked" : ""} />
+                  <span>
+                    <strong>${esc(t(locale, "livePadLabel"))}</strong><br />
+                    <span class="field-hint">${esc(t(locale, "livePadHint"))}</span>
+                  </span>
+                </label>`
+              : ""
+          }
 
           ${formError ? `<div class="notice notice-err" role="alert">${esc(formError)}</div>` : ""}
           ${state.error ? `<div class="notice notice-err" role="alert">${esc(state.error)}</div>` : ""}
@@ -346,8 +528,8 @@ export function renderLiveSendView(
             <button type="submit" class="btn btn-primary" ${state.busy || Boolean(formError) || !state.connectedAddress ? "disabled" : ""}>
               ${esc(
                 t(locale, "liveSubmitBtn", {
-                  amount: wrapAmount !== undefined ? formatUnits(wrapAmount, LIVE_DECIMALS) : state.totalInput,
-                  token: state.tokenSymbol,
+                  amount: wrapAmount !== undefined ? formatUnits(wrapAmount, tokDecimals) : state.totalInput,
+                  token: activeToken.symbol,
                 }),
               )}
             </button>
@@ -363,14 +545,12 @@ export function renderLiveSendView(
 
         <div class="sheet-inset" style="margin-bottom:0.85rem;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;">
-            <span class="stat-label">Forwarder Denomination Histogram (Address-Free)</span>
+            <span class="stat-label">Same-Denomination Public Transfers (USDT/USDC)</span>
             <span class="badge ${isLiveRadarHealthy ? "badge-hidden" : "badge-caution"}">
               ${
                 isLiveRadarHealthy
-                  ? state.anonymityStats.historicalBaselineToBlock
-                    ? `Historical + Live Delta · #${state.anonymityStats.toBlock} (${state.anonymityStats.totalEvents} txs)`
-                    : `Live Worker · #${state.anonymityStats.toBlock}`
-                  : "Live Delta Offline (Fail-Closed)"
+                  ? `Continuous Durable Sync · #${state.anonymityStats.toBlock} (${state.anonymityStats.totalEvents} txs · 0 gap)`
+                  : "Live Sync Offline (Fail-Closed)"
               }
             </span>
           </div>
@@ -380,7 +560,7 @@ export function renderLiveSendView(
                   <strong>${esc(kAssessment.headline)}</strong><br />
                   <span style="font-size:0.82rem;">${esc(kAssessment.guidance)}</span>
                 </div>`
-              : ""
+              : `<p class="field-hint" style="margin:0.45rem 0;">Selected asset <strong>${esc(activeToken.symbol)} (${esc(activeToken.name)})</strong> is an official AnomaPay BSC asset (${tokDecimals} decimals). Keeping recipient claims inside AnomaPay ($0.00 fee) avoids public exit correlation.</p>`
           }
           ${
             isLiveRadarHealthy
@@ -390,26 +570,26 @@ export function renderLiveSendView(
                       const pct = b.k > 0 ? Math.max(8, Math.round((b.k / maxBucketK) * 100)) : 0;
                       const isCrowded = b.bucket === state.anonymityStats.mostCrowdedBucket && b.k > 0;
                       const isMatched = kAssessment?.matchedBucket === b.bucket;
-                      return `<div style="display:grid;grid-template-columns:56px 1fr 78px;align-items:center;gap:0.45rem;font-size:0.8rem;">
+                      return `<div style="display:grid;grid-template-columns:56px 1fr 94px;align-items:center;gap:0.45rem;font-size:0.8rem;">
                         <button type="button" class="btn btn-sm pick-bucket-btn ${isMatched ? "btn-primary" : ""}" data-amt="${esc(b.bucket)}" style="padding:0.15rem 0.35rem;font-size:0.75rem;">${esc(b.bucket)}</button>
                         <div style="height:10px;background:var(--rule);border-radius:99px;overflow:hidden;">
                           <div style="width:${pct}%;height:100%;background:${isCrowded ? "var(--emerald)" : isMatched ? "var(--vermilion)" : "var(--ink-2)"};"></div>
                         </div>
-                        <span class="mono num" style="text-align:right;font-weight:${isCrowded ? "700" : "400"};">k=${b.k} (${b.wrapCount}w/${b.unwrapCount}u)</span>
+                        <span class="mono num" style="text-align:right;font-weight:${isCrowded ? "700" : "400"};">${b.k} txs (${b.wrapCount}w/${b.unwrapCount}u)</span>
                       </div>`;
                     })
                     .join("")}
                 </div>`
-              : `<p class="field-hint" style="margin:0.45rem 0;">Live incremental RPC delta is unavailable right now (fail-closed — zero fabricated live scores). Verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents} transfers, ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct.toFixed(0)}% unique-amount k=1 exits) favors standard 1.00 / 2.00 / 5.00 buckets.</p>`
+              : `<p class="field-hint" style="margin:0.45rem 0;">Live durable cursor is offline right now (fail-closed — zero fabricated counts). Verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents} transfers, ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct.toFixed(1)}% unique exits; includes 4 from this project) shows 1.00 USDT is the most common public bucket.</p>`
           }
           ${
-            isLiveRadarHealthy && state.anonymityStats.mostCrowdedBucket && state.anonymityStats.mostCrowdedK > 0
+            isLiveRadarHealthy && isStable && state.anonymityStats.mostCrowdedBucket && state.anonymityStats.mostCrowdedK > 0
               ? `<div class="btn-row" style="margin-top:0.55rem;">
                   <button type="button" id="live-apply-crowded-btn" class="btn btn-primary btn-sm" data-amt="${esc(state.anonymityStats.mostCrowdedBucket)}">
                     ${esc(
                       t(locale, "liveRadarApplyCrowded", {
                         bucket: state.anonymityStats.mostCrowdedBucket,
-                        token: state.tokenSymbol,
+                        token: activeToken.symbol,
                         k: state.anonymityStats.mostCrowdedK,
                       }),
                     )}
@@ -420,8 +600,8 @@ export function renderLiveSendView(
           <p class="field-hint" style="margin:0.45rem 0 0;">
             ${
               state.anonymityStats.historicalBaselineToBlock
-                ? `Merged verified BSC Forwarder history (196 transfers through #${state.anonymityStats.historicalBaselineToBlock}; ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% of unwraps stand alone at k=1) + live RPC delta (+${state.anonymityStats.liveDeltaEvents ?? 0}). Zero user addresses.`
-                : `Source: Worker GET /anonymity-stats (${state.anonymityStats.windowBlocks}-block BSC Forwarder window · 0 user addresses · 0 third-party explorer leaks).`
+                ? `Counts represent same-denomination public Forwarder transfers (NOT unique people; includes ${state.anonymityStats.includesProjectTxCount ?? 4} transfers from this project). Continuous scan #${state.anonymityStats.fromBlock}..#${state.anonymityStats.toBlock} (0 skipped blocks, ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% unique exits).`
+                : `Address-free Forwarder transfer histogram · 0 user addresses.`
             }
           </p>
         </div>
@@ -430,12 +610,12 @@ export function renderLiveSendView(
           ${esc(t(locale, "liveEdgePermit2"))}
         </div>
         ${
-          totalUnits !== undefined && isNonRoundAmount(totalUnits)
+          isStable && totalUnits !== undefined && isNonRoundAmount(totalUnits, tokDecimals)
             ? `<div class="notice notice-caution" style="margin-bottom:0.85rem;">
                 ${esc(
                   t(locale, "liveEdgeNonRound", {
-                    total: formatUnits(totalUnits, LIVE_DECIMALS),
-                    token: state.tokenSymbol,
+                    total: formatUnits(totalUnits, tokDecimals),
+                    token: activeToken.symbol,
                     txs: ANONYMITY_SET_SNAPSHOT.totalProtocolTxs,
                     tags: ANONYMITY_SET_SNAPSHOT.totalShieldedTags,
                   }),
@@ -448,9 +628,9 @@ export function renderLiveSendView(
           <div class="tech-drawer-body">
             <ul style="margin:0;padding-left:1.15rem;font-size:0.83rem;color:var(--ink-2);">
               <li>ProtocolAdapter v2.0.2 <code>paused()</code> &amp; <code>riscZeroVerifierPaused()</code> checked twice.</li>
-              <li>3-way <code>decimals === 18</code> check (pins vs backend vs BSC RPC).</li>
+              <li>3-way per-token <code>decimals</code> verification (catalog vs <code>/configuration/all</code> vs BSC RPC — isolates 9-dec memes from 18-dec assets).</li>
               <li>Independent <code>labelRef</code> &amp; <code>valueRef</code> recomputed without SDK.</li>
-              <li>Exact-amount Permit2 approval (never unlimited) + <code>nonceBitmap</code> lock.</li>
+              <li>Exact-amount Permit2 approval (never unlimited) + <code>nonceBitmap</code> crash-recovery lock.</li>
             </ul>
           </div>
         </details>
@@ -481,7 +661,7 @@ export function renderLiveSendView(
         ? `<section class="sheet sheet-accent" style="margin-top:1.5rem;" aria-labelledby="live-result-heading">
             <h2 id="live-result-heading">Sealed Live BSC Red Packet</h2>
             <p class="field-hint" style="margin-top:0;">
-              Settled on BNB Smart Chain · ${state.lastResult.amounts.length} share(s) · Total ${esc(formatUnits(state.lastResult.totalUnits, LIVE_DECIMALS))} ${esc(state.lastResult.tokenSymbol)} · Fee paid ${esc(formatUnits(state.lastResult.feePaidUnits, LIVE_DECIMALS))} ${esc(state.lastResult.tokenSymbol)}${state.lastResult.passphraseProtected ? " · Passphrase-protected (#v2p.)" : " · Direct compact (#v2.)"}.
+              Settled on BNB Smart Chain · ${state.lastResult.distribution === "individual" ? "Personal 1-to-1 Exclusive Link" : `${state.lastResult.amounts.length} Group Shares`} · Total ${esc(formatUnits(state.lastResult.totalUnits, state.lastResult.tokenDecimals))} ${esc(state.lastResult.tokenSymbol)} · Fee paid ${esc(formatUnits(state.lastResult.feePaidUnits, state.lastResult.tokenDecimals))} ${esc(state.lastResult.tokenSymbol)}${state.lastResult.passphraseProtected ? " · Passphrase-protected (#v2p.)" : " · Direct compact (#v2.)"}.
             </p>
             <div class="sheet-inset" style="margin-bottom:0.85rem;">
               <div class="stat-label">Compact Zero-Backend Share Link (${state.lastResult.compactFragment.length} chars)</div>
@@ -496,6 +676,8 @@ export function renderLiveSendView(
             </div>
             <div class="btn-row" style="margin-bottom:0.85rem;">
               <button type="button" id="live-copy-link-btn" class="btn btn-primary btn-sm">${esc(t(locale, "liveCopyLinkBtn"))}</button>
+              <a href="${esc(buildTelegramShareUrl(state.lastResult))}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">${esc(t(locale, "liveShareTgBtn"))}</a>
+              ${typeof navigator !== "undefined" && typeof navigator.share === "function" ? `<button type="button" id="live-native-share-btn" class="btn btn-sm">${esc(t(locale, "liveNativeShareBtn"))}</button>` : ""}
               <button type="button" id="live-copy-card-btn" class="btn btn-sm">${esc(t(locale, "liveCopyCardBtn"))}</button>
               <button type="button" id="live-toggle-reveal-btn" class="btn btn-sm" aria-pressed="${state.revealShareLink}">${state.revealShareLink ? "Mask Link" : "Reveal Link"}</button>
               <button type="button" id="live-download-rec-btn" class="btn btn-ink btn-sm">
@@ -522,9 +704,19 @@ export function renderLiveSendView(
     }
   `;
 
-  bindSampleHeroEvents(container, state.sampleHero, onRerender);
+  bindSampleHeroEvents(container, state.sampleHero, onRerender, onOpenClaim);
+  bindTrackChallengeEvents(container, state.trackChallenge, onRerender);
 
-  // Trigger initial address-free Worker k-anonymity radar sync once (fail-closed to baseline snapshot if offline)
+  // Dynamically load live 35-asset BSC list from /configuration/all once in background
+  if (!state.assetsLoaded && typeof fetch === "function") {
+    state.assetsLoaded = true;
+    void fetchLiveBscAssets(backendUrl).then(res => {
+      state.assetsCatalog = res.assets;
+      state.assetsSource = res.source;
+      onRerender();
+    });
+  }
+
   const refreshAnonymityRadar = async () => {
     if (state.anonymityLoading) return;
     state.anonymityLoading = true;
@@ -545,6 +737,83 @@ export function renderLiveSendView(
     });
   }
 
+  const refreshBalance = async (w: DiscoveredWallet, addr: `0x${string}`, tok: LiveTokenPin) => {
+    try {
+      const bal = await readTokenBalance(w.provider, tok.address, addr);
+      state.tokenBalance = bal;
+    } catch {
+      state.tokenBalance = null;
+    }
+    onRerender();
+  };
+
+  const selectAsset = (symbol: string) => {
+    const nextTok = findBscAssetBySymbol(symbol, state.assetsCatalog);
+    if (!nextTok) return;
+    state.tokenSymbol = nextTok.symbol;
+    state.tokenBalance = null;
+    const minUnit = minShareUnitsForAsset(nextTok);
+    state.minInput = formatUnits(minUnit, nextTok.decimals, { minFractionDigits: 0, maxFractionDigits: 4 });
+    if (nextTok.decimals === 9) {
+      state.totalInput = "100";
+    } else if (nextTok.symbol === "XAUM" || nextTok.symbol === "ETH") {
+      state.totalInput = "0.001";
+    } else if (nextTok.category === "stocks" || nextTok.symbol === "WBNB") {
+      state.totalInput = "0.01";
+    } else {
+      state.totalInput = "1.00";
+    }
+    if (activeWallet && state.connectedAddress) void refreshBalance(activeWallet, state.connectedAddress, nextTok);
+    onRerender();
+  };
+
+  container.querySelectorAll<HTMLButtonElement>(".dist-card").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const d = btn.dataset.dist;
+      if (d === "individual" || d === "group") {
+        state.distribution = d;
+        state.count = d === "individual" ? 1 : Math.max(4, state.count);
+        onRerender();
+      }
+    });
+  });
+
+  document.getElementById("live-batch-csv")?.addEventListener("input", e => {
+    state.batchCsvInput = (e.target as HTMLTextAreaElement).value;
+  });
+  document.getElementById("live-parse-batch-btn")?.addEventListener("click", () => {
+    state.batchQueue = parseBatchCsv(state.batchCsvInput);
+    state.activeBatchIdx = state.batchQueue.length > 0 ? 0 : null;
+    if (state.batchQueue[0]) {
+      state.totalInput = state.batchQueue[0].amount;
+      state.message = `For ${state.batchQueue[0].name} — Private Gift`;
+    }
+    onRerender();
+  });
+  container.querySelectorAll<HTMLButtonElement>(".load-batch-item-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const idx = Number.parseInt(btn.dataset.bidx ?? "-1", 10);
+      const item = state.batchQueue[idx];
+      if (!item) return;
+      state.activeBatchIdx = idx;
+      state.distribution = "individual";
+      state.count = 1;
+      state.totalInput = item.amount;
+      state.message = `For ${item.name} — Private Gift`;
+      onRerender();
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>(".copy-batch-link-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const idx = Number.parseInt(btn.dataset.bidx ?? "-1", 10);
+      const url = state.batchQueue[idx]?.shareUrl;
+      if (url) {
+        await copyToClipboard(url);
+        announce(`Copied exclusive link for ${state.batchQueue[idx]!.name}.`);
+      }
+    });
+  });
+
   document.getElementById("live-refresh-radar-btn")?.addEventListener("click", () => {
     void refreshAnonymityRadar();
   });
@@ -552,14 +821,14 @@ export function renderLiveSendView(
     const amt = (e.currentTarget as HTMLButtonElement).dataset.amt;
     if (amt) {
       state.totalInput = amt;
-      announce(`Applied most crowded standard bucket ${amt} ${state.tokenSymbol}.`);
+      announce(`Applied most frequent standard bucket ${amt} ${activeToken.symbol}.`);
       onRerender();
     }
   });
   container.querySelectorAll<HTMLButtonElement>(".pick-bucket-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       const amt = btn.dataset.amt;
-      if (amt) {
+      if (amt && isStable) {
         state.totalInput = amt;
         onRerender();
       }
@@ -587,18 +856,6 @@ export function renderLiveSendView(
     }
   });
 
-  // Wallet discovery runs strictly on user Connect click (avoids passive EIP-6963 dispatch & unwanted DOM rebuilds).
-
-  const refreshBalance = async (w: DiscoveredWallet, addr: `0x${string}`) => {
-    try {
-      const bal = await readTokenBalance(w.provider, LIVE_BSC_PINS.tokens[state.tokenSymbol].address, addr);
-      state.tokenBalance = bal;
-    } catch {
-      state.tokenBalance = null;
-    }
-    onRerender();
-  };
-
   container.querySelectorAll<HTMLButtonElement>(".pick-wallet-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       state.selectedWalletId = btn.dataset.wid ?? null;
@@ -623,7 +880,7 @@ export function renderLiveSendView(
       const addr = await connectWalletAccount(chosen.provider);
       await ensureBscChain(chosen.provider);
       state.connectedAddress = addr;
-      await refreshBalance(chosen, addr);
+      await refreshBalance(chosen, addr, activeToken);
     } catch (err) {
       state.error = formatLiveError(err);
     } finally {
@@ -633,10 +890,19 @@ export function renderLiveSendView(
   });
 
   document.getElementById("live-token")?.addEventListener("change", e => {
-    state.tokenSymbol = (e.target as HTMLSelectElement).value as "USDT" | "USDC";
-    state.tokenBalance = null;
-    if (activeWallet && state.connectedAddress) void refreshBalance(activeWallet, state.connectedAddress);
-    onRerender();
+    selectAsset((e.target as HTMLSelectElement).value);
+  });
+  container.querySelectorAll<HTMLButtonElement>(".quick-asset-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.asset) selectAsset(btn.dataset.asset);
+    });
+  });
+  document.getElementById("live-theme")?.addEventListener("change", e => {
+    const val = (e.target as HTMLSelectElement).value;
+    if (val === "lunar" || val === "wedding" || val === "team") {
+      state.theme = val;
+      onRerender();
+    }
   });
   document.getElementById("live-mode")?.addEventListener("change", e => {
     state.mode = (e.target as HTMLSelectElement).value as SplitMode;
@@ -681,18 +947,21 @@ export function renderLiveSendView(
     if (formError || !activeWallet || !state.connectedAddress || totalUnits === undefined || minUnits === undefined) return;
     state.busy = true;
     state.error = null;
-    state.progressStage = "Starting Live BSC Permit2 flow…";
+    state.progressStage = `Starting Live BSC Permit2 flow (${activeToken.symbol})…`;
     state.progressDetail = null;
     onRerender();
     try {
       const res = await executeLiveSend({
         provider: activeWallet.provider,
         wallet: state.connectedAddress,
-        tokenSymbol: state.tokenSymbol,
+        tokenSymbol: activeToken.symbol,
+        tokenPin: activeToken,
         totalUnits,
-        count: state.count,
+        count: effectiveCount,
         minUnits,
         mode: state.mode,
+        theme: state.theme,
+        distribution: state.distribution,
         pad: state.pad,
         message: state.message,
         ...(state.passphrase.trim() ? { passphrase: state.passphrase.trim() } : {}),
@@ -704,11 +973,14 @@ export function renderLiveSendView(
         },
       });
       state.lastResult = res;
+      if (state.activeBatchIdx !== null && state.batchQueue[state.activeBatchIdx]) {
+        state.batchQueue[state.activeBatchIdx]!.shareUrl = res.shareUrl;
+      }
       state.revealShareLink = false;
       state.progressStage = null;
       state.progressDetail = null;
       announce("Live BSC red packet settled on chain.");
-      await refreshBalance(activeWallet, state.connectedAddress);
+      await refreshBalance(activeWallet, state.connectedAddress, activeToken);
     } catch (err) {
       state.error = formatLiveError(err);
       state.progressStage = null;
@@ -719,7 +991,7 @@ export function renderLiveSendView(
     }
   });
 
-  // Pending lock actions (C1/H2/H3/H4/H6 hardened)
+  // Pending lock actions
   document.getElementById("live-lock-passphrase")?.addEventListener("input", e => {
     state.passphrase = (e.target as HTMLInputElement).value;
   });
@@ -773,7 +1045,6 @@ export function renderLiveSendView(
       if (verdict.canUnlock) {
         clearLiveLock();
       } else if (used && (rec.phase === "SIGNED" || rec.phase === "WRAP_SUBMITTED")) {
-        // H4 + C1 FIX: Promote settled nonce to WRAP_SETTLED so recovery buttons immediately appear (never clear!)
         rec.phase = "WRAP_SETTLED";
         saveLiveLock(rec);
         if (rec.amounts.length === 1 && !rec.hasPassphrase) {
@@ -830,7 +1101,7 @@ export function renderLiveSendView(
         state.progressStage = stage;
         onRerender();
       });
-      state.lockStatusNote = `Root refunded (${formatUnits(refunded.netAmount, LIVE_DECIMALS)} ${rec.tokenSymbol}) · Tx ${refunded.txHash}`;
+      state.lockStatusNote = `Root refunded (${formatUnits(refunded.netAmount, rec.tokenDecimals ?? 18)} ${rec.tokenSymbol}) · Tx ${refunded.txHash}`;
       state.progressStage = null;
     } catch (err) {
       state.error = formatLiveError(err, { fundsAlreadyInFlight: true });
@@ -846,6 +1117,18 @@ export function renderLiveSendView(
     if (!state.lastResult) return;
     await copyToClipboard(state.lastResult.shareUrl);
     announce("Copied compact Live share link.");
+  });
+  document.getElementById("live-native-share-btn")?.addEventListener("click", async () => {
+    if (!state.lastResult || typeof navigator === "undefined" || typeof navigator.share !== "function") return;
+    try {
+      await navigator.share({
+        title: `Shhongbao Private ${state.lastResult.tokenSymbol} Red Packet`,
+        text: buildInviteCardText(state.lastResult),
+        url: state.lastResult.shareUrl,
+      });
+    } catch {
+      // user cancelled native share
+    }
   });
   document.getElementById("live-copy-card-btn")?.addEventListener("click", async () => {
     if (!state.lastResult) return;

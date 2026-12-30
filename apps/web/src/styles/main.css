@@ -1412,12 +1412,116 @@ textarea {
   border-left: 3px solid var(--vermilion);
 }
 
+/* ---- v6 Festive Envelope Themes, Partner Banner, Mode Cards & 3-Exit Post-Claim ---- */
+
+.partner-growth-pill {
+  margin-top: 0.75rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(23, 105, 68, 0.32);
+  border-left: 3.5px solid var(--emerald);
+  background: var(--emerald-soft);
+  color: #0f4c30;
+  font-size: 0.86rem;
+  max-width: 74ch;
+}
+
+.envelope-hero-card.theme-lunar {
+  background: linear-gradient(155deg, #c8281e 0%, #8f160f 100%);
+  border-color: #75110b;
+  box-shadow: 0 12px 32px rgba(156, 28, 20, 0.22);
+}
+
+.envelope-hero-card.theme-wedding {
+  background: linear-gradient(155deg, #b0294e 0%, #6f1430 100%);
+  border-color: #580f25;
+  box-shadow: 0 12px 32px rgba(111, 20, 48, 0.24);
+}
+
+.envelope-hero-card.theme-team {
+  background: linear-gradient(155deg, #2d2721 0%, #141210 100%);
+  border-color: #0d0c0a;
+  box-shadow: 0 12px 32px rgba(20, 18, 16, 0.28);
+}
+
+.envelope-theme-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.85rem;
+}
+
+.theme-chip {
+  min-block-size: 30px;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid rgba(247, 220, 155, 0.42);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff6df;
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.theme-chip.is-active {
+  background: #f7e5b4;
+  color: #2c1404;
+  border-color: #f7e5b4;
+}
+
+.dist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.dist-card {
+  display: grid;
+  gap: 0.3rem;
+  text-align: left;
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.dist-card:hover {
+  background: var(--paper-inset);
+  border-color: var(--ink);
+}
+
+.dist-card.is-active {
+  background: var(--vermilion-soft);
+  border-color: var(--vermilion);
+  box-shadow: inset 3px 0 0 var(--vermilion);
+}
+
+.exit-trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.footer-mode-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* ---- Responsive Breakpoints ---- */
 
 @media (max-width: 960px) {
   .hero-split,
   .desk-grid,
-  .two-col {
+  .two-col,
+  .exit-trio {
     grid-template-columns: 1fr;
   }
 
@@ -1434,7 +1538,8 @@ textarea {
   .segmented,
   .contrast-grid,
   .proof-pills,
-  .sample-result-chips {
+  .sample-result-chips,
+  .dist-grid {
     grid-template-columns: 1fr;
   }
 

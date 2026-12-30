@@ -15,22 +15,37 @@ import {
 import { checkPermit2NonceUsedRpc } from "../src/live/wallet.js";
 import {
   conservativeSplitFeeBufferWei,
+  fetchLiveBscAssets,
   fetchWorkerAnonymityStats,
   scanGalileoV2Inbox,
 } from "../src/live/live-engine.js";
+import {
+  PASSKEY_META_KEY,
+  deriveAnomaKeyringFromPrf,
+  unlockOrCreatePasskeyIdentity,
+} from "../src/live/passkey.js";
+import { classifyBscReceiptPrivacy } from "../src/live/tx-inspector.js";
 import { renderOfflineRedPacketSvg } from "../src/live/share-card.js";
 import { extractCompactFromInput } from "../src/views/live-claim.js";
+import { parseBatchCsv } from "../src/views/live-send.js";
+import { createInitialVisibilityState } from "../src/views/visibility.js";
 import {
   VERIFIED_MAINNET_PROOFS,
   createInitialSampleHeroState,
   renderSampleHeroHtml,
 } from "../src/views/sample-hero.js";
-import { buildFallbackAnonymitySnapshot, initSdkNode } from "@anomapay/core";
+import {
+  BSC_OFFICIAL_ASSETS,
+  ERC20_TRANSFER_TOPIC,
+  LIVE_BSC_PINS,
+  buildFallbackAnonymitySnapshot,
+  initSdkNode,
+} from "@anomapay/core";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LIVE_DIR = path.resolve(__dirname, "../src/live");
 
-describe("Opus 5.5 §2.2 static guardrail: Live modules never import 6-decimal sim UNIT", () => {
+describe("Static guardrail: Live modules never import 6-decimal sim UNIT", () => {
   it("forbids importing UNIT, USDT_DECIMALS, parseUsdt, formatUsdt, or ../engine in apps/web/src/live/**", () => {
     const files = fs.readdirSync(LIVE_DIR).filter(f => f.endsWith(".ts"));
     expect(files.length).toBeGreaterThanOrEqual(3);
@@ -59,7 +74,7 @@ describe("P3-1 bilingual i18n parity (EN <-> zh-TW)", () => {
   });
 });
 
-describe("Opus 5.5 §2.3 Live Permit2 lock state machine (nonceBitmap)", () => {
+describe("Live Permit2 lock state machine (nonceBitmap)", () => {
   const baseLock: LivePendingRecord = {
     v: 2,
     phase: "WRAP_SUBMITTED",
@@ -215,7 +230,8 @@ describe("v3 A1/A2/A3 frontend guards: offline share card, Worker anonymity stat
 
     // H2 static regression: live-send.ts MUST NOT pass step1TxHash or step2TxHash into renderOfflineRedPacketSvg
     const liveSendSrc = fs.readFileSync(path.resolve(__dirname, "../src/views/live-send.ts"), "utf8");
-    const svgCallBlock = liveSendSrc.slice(liveSendSrc.indexOf("renderOfflineRedPacketSvg("), liveSendSrc.indexOf("renderOfflineRedPacketSvg(") + 400);
+    const callStart = liveSendSrc.indexOf("renderOfflineRedPacketSvg(");
+    const svgCallBlock = liveSendSrc.slice(callStart, liveSendSrc.indexOf("});", callStart) + 3);
     expect(svgCallBlock).not.toMatch(/step1TxHash|step2TxHash/);
     expect(svgCallBlock).toContain("cardVisualNonce");
   });
@@ -346,23 +362,192 @@ describe("v3 A1/A2/A3 frontend guards: offline share card, Worker anonymity stat
     ).rejects.toThrow();
   });
 
-  it("v4 consumer hero: renders zero-wallet sample demo alongside all 6 verified BSC mainnet txs, and main.ts defaults to live mode", () => {
-    const sealedHtml = renderSampleHeroHtml(createInitialSampleHeroState(), "en", buildFallbackAnonymitySnapshot());
-    expect(sealedHtml).toContain("Open Sample Red Packet");
-    expect(sealedHtml).toContain("Interactive Demo");
-    expect(sealedHtml).toContain("What BscScan Sees vs. What Shhongbao Shields");
+  it("v6 consumer hero: renders zero-wait envelope alongside 6 verified BSC mainnet txs, honest wording, and zero top simulated toggle", () => {
+    const sealedHtml = renderSampleHeroHtml(createInitialSampleHeroState(), "en", buildFallbackAnonymitySnapshot(), {
+      wasmReady: false,
+    });
+    expect(sealedHtml).toContain("Open Red Packet");
+    expect(sealedHtml).toContain("Public Red Packet vs. AnomaPay Red Packet");
+    expect(sealedHtml).toContain("0 recipient addresses");
+    expect(sealedHtml).toContain("Every red packet onboards up to 16 new shielded accounts to AnomaPay");
     expect(VERIFIED_MAINNET_PROOFS).toHaveLength(6);
+    expect(VERIFIED_MAINNET_PROOFS[4].detail).toBe("Recipient spent the claimed note and cashed out to a 0x address");
     for (const proof of VERIFIED_MAINNET_PROOFS) {
       expect(sealedHtml).toContain(proof.hash);
     }
 
     const openedState = { ...createInitialSampleHeroState(), step: "opened" as const, demoClaimMode: "unwrap" as const };
     const openedHtml = renderSampleHeroHtml(openedState, "en", buildFallbackAnonymitySnapshot());
-    expect(openedHtml).toContain("Simulate Public 0x Unwrap");
-    expect(openedHtml).toContain("Public unwrap");
+    expect(openedHtml).toContain("Simulate Public 0x Cash-Out");
+    expect(openedHtml).toContain("Cash Out to 0x (Public Exit)");
 
-    // Ensure main.ts boots directly into live BSC mode (never stale Simulated Studio)
+    const claimedHtml = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), step: "claimed" as const, demoClaimMode: "shielded" as const },
+      "en",
+      buildFallbackAnonymitySnapshot(),
+    );
+    expect(claimedHtml).toContain("0 recipient addresses");
+
+    // Ensure main.ts renders hero immediately before WASM boot and moves sandbox toggle out of top banner
     const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
     expect(mainSrc).toContain('const isLive = booted ? engine.config.mode === "live" : true;');
+    expect(mainSrc).not.toContain("honesty-ribbon");
+    expect(mainSrc).not.toContain("Initializing @anomaorg/anoma-app-sdk");
+  });
+});
+
+describe("v6 WebAuthn Passkey PRF zero-seed-phrase identity & graceful fallback", () => {
+  it("falls back cleanly when not in a Secure Context or when authenticator lacks PRF", async () => {
+    const insecure = await unlockOrCreatePasskeyIdentity({ isSecureContext: false });
+    expect(insecure.ok).toBe(false);
+    if (!insecure.ok) expect(insecure.reason).toBe("insecure_context");
+
+    const map = new Map<string, string>();
+    const store: StorageLike = {
+      getItem: k => map.get(k) ?? null,
+      setItem: (k, v) => map.set(k, v),
+      removeItem: k => void map.delete(k),
+    };
+    const noPrfCreds = {
+      create: async () =>
+        ({
+          rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+          getClientExtensionResults: () => ({ prf: { enabled: false } }),
+        }) as unknown as Credential,
+      get: async () => null,
+    };
+    const unsupported = await unlockOrCreatePasskeyIdentity({
+      isSecureContext: true,
+      credentials: noPrfCreds,
+      store,
+    });
+    expect(unsupported.ok).toBe(false);
+    if (!unsupported.ok) expect(unsupported.reason).toBe("prf_unsupported");
+  });
+
+  it("derives deterministic AnomaPay UserKeyring on create() and unlocks the exact same Pay Address on subsequent get()", async () => {
+    await initSdkNode();
+    const prfSecret = new Uint8Array(32).fill(0x5a);
+    const rawId = new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2]).buffer;
+    const map = new Map<string, string>();
+    const store: StorageLike = {
+      getItem: k => map.get(k) ?? null,
+      setItem: (k, v) => map.set(k, v),
+      removeItem: k => void map.delete(k),
+    };
+    const mockCreds = {
+      create: async () =>
+        ({
+          rawId,
+          getClientExtensionResults: () => ({ prf: { enabled: true, results: { first: prfSecret.buffer } } }),
+        }) as unknown as Credential,
+      get: async () =>
+        ({
+          rawId,
+          getClientExtensionResults: () => ({ prf: { results: { first: prfSecret.buffer } } }),
+        }) as unknown as Credential,
+    };
+
+    const created = await unlockOrCreatePasskeyIdentity({
+      isSecureContext: true,
+      credentials: mockCreds,
+      store,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.mode).toBe("created");
+    expect(created.payAddress.length).toBeGreaterThan(20);
+    expect(map.has(PASSKEY_META_KEY)).toBe(true);
+
+    // Unlocking on a second visit returns the exact same deterministic seed & Pay Address
+    const unlocked = await unlockOrCreatePasskeyIdentity({
+      isSecureContext: true,
+      credentials: mockCreds,
+      store,
+    });
+    expect(unlocked.ok).toBe(true);
+    if (!unlocked.ok) return;
+    expect(unlocked.mode).toBe("unlocked");
+    expect(unlocked.seedHex).toBe(created.seedHex);
+    expect(unlocked.payAddress).toBe(created.payAddress);
+
+    // Direct helper matches
+    const direct = deriveAnomaKeyringFromPrf(prfSecret);
+    expect(direct.payAddress).toBe(created.payAddress);
+  });
+
+  it("handles user cancellation cleanly without throwing", async () => {
+    const cancelled = await unlockOrCreatePasskeyIdentity({
+      isSecureContext: true,
+      credentials: {
+        create: async () => {
+          throw new DOMException("User cancelled", "NotAllowedError");
+        },
+        get: async () => null,
+      },
+      store: null,
+    });
+    expect(cancelled.ok).toBe(false);
+    if (!cancelled.ok) expect(cancelled.reason).toBe("cancelled");
+  });
+});
+
+describe("v6 Any BSC Tx Privacy Inspector, 35-asset live fetch, CSV batch planner & public-first visibility", () => {
+  const ACTION_TOPIC = "0x4ce7c1102060be4f28b229199140fdd5112d4214fe9541bc9b23541e4592cc32";
+
+  it("classifies shielded AnomaPay transfers (0 exposed recipients), edge wrap/unwrap, and public ERC-20 transfers", () => {
+    const shielded = classifyBscReceiptPrivacy("0x" + "11".repeat(32), {
+      status: "0x1",
+      blockNumber: "0x87b9d00",
+      logs: [{ address: LIVE_BSC_PINS.protocolAdapter, topics: [ACTION_TOPIC], data: "0x" + "00".repeat(32 * 5) }],
+    });
+    expect(shielded.verdict).toBe("shielded-anomapay");
+    expect(shielded.exposedRecipientCount).toBe(0);
+    expect(shielded.publicErc20TransferCount).toBe(0);
+
+    const usdt = LIVE_BSC_PINS.tokens.USDT.address;
+    const fwdTopic = `0x${"0".repeat(24)}${LIVE_BSC_PINS.forwarder.slice(2).toLowerCase()}`;
+    const userTopic = `0x${"0".repeat(24)}${"ab".repeat(20)}`;
+    const amountWord = `0x${(10n ** 18n).toString(16).padStart(64, "0")}`;
+
+    const edgeWrap = classifyBscReceiptPrivacy("0x" + "22".repeat(32), {
+      status: "0x1",
+      blockNumber: "0x87b9d01",
+      logs: [
+        { address: LIVE_BSC_PINS.protocolAdapter, topics: [ACTION_TOPIC], data: "0x" + "00".repeat(32 * 5) },
+        { address: usdt, topics: [ERC20_TRANSFER_TOPIC, userTopic, fwdTopic], data: amountWord },
+      ],
+    });
+    expect(edgeWrap.verdict).toBe("anomapay-edge");
+    expect(edgeWrap.forwarderDirection).toBe("wrap-in");
+    expect(edgeWrap.exposedRecipientCount).toBe(0);
+
+    const pubTx = classifyBscReceiptPrivacy("0x" + "33".repeat(32), {
+      status: "0x1",
+      blockNumber: "0x87b9d02",
+      logs: [{ address: usdt, topics: [ERC20_TRANSFER_TOPIC, userTopic, `0x${"0".repeat(24)}${"cd".repeat(20)}`], data: amountWord }],
+    });
+    expect(pubTx.verdict).toBe("public-transfer");
+    expect(pubTx.exposedRecipientCount).toBe(1);
+    expect(pubTx.tokenSummary).toContain("USDT");
+  });
+
+  it("parses batch 1-to-1 CSV payroll lines, falls back to 35 official assets offline, and defaults Visibility view to public observer", async () => {
+    const parsed = parseBatchCsv("Alice, 1.00\nBob\t2.5\ninvalid line\nCarol, 5");
+    expect(parsed).toEqual([
+      { name: "Alice", amount: "1.00" },
+      { name: "Bob", amount: "2.5" },
+      { name: "Carol", amount: "5" },
+    ]);
+
+    const offlineAssets = await fetchLiveBscAssets("https://offline.invalid", async () => {
+      throw new TypeError("network down");
+    });
+    expect(offlineAssets.source).toBe("static-cache");
+    expect(offlineAssets.assets.length).toBe(BSC_OFFICIAL_ASSETS.length);
+    expect(offlineAssets.assets.some(a => a.symbol === "XAUM")).toBe(true);
+    expect(offlineAssets.assets.some(a => a.symbol === "NVDAB")).toBe(true);
+
+    expect(createInitialVisibilityState().selectedRoleId).toBe("public");
   });
 });

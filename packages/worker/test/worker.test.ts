@@ -398,7 +398,7 @@ describe("shhongbao worker: hardened dual-RPC nullifier sync (SHB-H03)", () => {
     const wrongTopicLog = { topics: [`0x${"99".repeat(32)}`], data: encodeActionExecutedData([NF_POISON]) };
     expect(decodeActionExecutedNullifiers(validLog.data)).toEqual([NF_A, NF_B]);
 
-    let capturedFilter: Record<string, unknown> | undefined;
+    const capturedFilters: Record<string, unknown>[] = [];
     const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
@@ -408,8 +408,13 @@ describe("shhongbao worker: hardened dual-RPC nullifier sync (SHB-H03)", () => {
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
       }
       if (body.method === "eth_getLogs") {
-        capturedFilter = body.params[0] as Record<string, unknown>;
-        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [validLog, wrongTopicLog] }), { status: 200 });
+        const f = body.params[0] as Record<string, unknown>;
+        capturedFilters.push(f);
+        const isPa = typeof f.address === "string";
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: 1, result: isPa ? [validLog, wrongTopicLog] : [] }),
+          { status: 200 },
+        );
       }
       return new Response("{}", { status: 404 });
     };
@@ -418,6 +423,7 @@ describe("shhongbao worker: hardened dual-RPC nullifier sync (SHB-H03)", () => {
     const env = makeEnv(kv);
     const report = await app.scheduled({}, env);
 
+    const capturedFilter = capturedFilters.find(f => typeof f.address === "string");
     // 1. Mandatory topic0 filter sent in eth_getLogs (never undefined!)
     expect(capturedFilter?.topics).toEqual([DEFAULT_ACTION_EXECUTED_TOPIC]);
     // 2. Confirmed head strictly trails min(10000, 9998) by 15 blocks -> 9983 (0x26ff), NEVER tip 10000
@@ -721,28 +727,33 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     expect(json.buckets.every(b => b.k === 0)).toBe(true);
   });
 
-  it("v4 historical + live delta merge: combines verified BSC Forwarder history with incremental live RPC logs above baseline without double-counting", async () => {
+  it("v6 continuous cursor merge: combines verified 12/30 BSC Forwarder history (258 txs) with gap-free multi-chunk live cursor across 2,500+ blocks", async () => {
     const kv = new MemoryKV();
     const env = makeEnv(kv);
-    const seenFromBlocks: number[] = [];
+    const seenRanges: Array<[number, number]> = [];
 
     const mockFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
       if (body.method === "eth_blockNumber") {
-        // BSC mainnet head slightly above baseline (141,256,451) -> confirmedHead = 141,256,500
-        const block = url.includes("primary") ? `0x${(141_256_515).toString(16)}` : `0x${(141_256_515).toString(16)}`;
+        // 2,500 blocks above baseline (142,325,500) -> confirmedHead = 142,328,000 (requires 3 consecutive chunks!)
+        const block = url.includes("primary") ? `0x${(142_328_015).toString(16)}` : `0x${(142_328_015).toString(16)}`;
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
       }
       if (body.method === "eth_getLogs") {
-        const filter = body.params[0] as { fromBlock: string; topics: (string | null)[] };
-        seenFromBlocks.push(Number(BigInt(filter.fromBlock)));
+        const filter = body.params[0] as { fromBlock: string; toBlock: string; topics: (string | null)[] };
+        const fb = Number(BigInt(filter.fromBlock));
+        const tb = Number(BigInt(filter.toBlock));
         const isWrap = filter.topics[2] !== null;
-        // 1 live wrap of 1.00 USDT and 1 live fee-netted unwrap of 0.985 USDT (maps to 1.00 bucket)
-        const logs = isWrap
-          ? [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(1n * 10n ** 18n) }]
-          : [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(DEFAULT_FORWARDER), padAddr(USER_B)], data: padUint(985_000_000_000_000_000n) }];
-        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: logs }), { status: 200 });
+        if (isWrap) seenRanges.push([fb, tb]);
+        // Only emit events in the first chunk so we verify zero double-counting across chunks
+        if (fb === 142_325_501) {
+          const logs = isWrap
+            ? [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(1n * 10n ** 18n) }]
+            : [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(DEFAULT_FORWARDER), padAddr(USER_B)], data: padUint(985_000_000_000_000_000n) }];
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: logs }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }), { status: 200 });
       }
       return new Response("{}", { status: 404 });
     };
@@ -753,6 +764,9 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     const json = (await res.json()) as {
       source: string;
       degraded: boolean;
+      metricLabel: string;
+      includesProjectTxCount: number;
+      gapBlocks: number;
       fromBlock: number;
       toBlock: number;
       historicalBaselineToBlock: number;
@@ -765,15 +779,55 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     };
     expect(json.source).toBe("live-rpc");
     expect(json.degraded).toBe(false);
-    expect(json.fromBlock).toBe(134_522_124);
-    expect(json.historicalBaselineToBlock).toBe(141_256_451);
-    expect(json.liveDeltaFromBlock).toBe(141_256_452); // Strictly baseline + 1 (zero double-counting)
-    expect(seenFromBlocks).toEqual([141_256_452, 141_256_452]);
+    expect(json.metricLabel).toBe("Same-Denomination Public Transfers");
+    expect(json.includesProjectTxCount).toBe(4);
+    expect(json.gapBlocks).toBe(0);
+    expect(json.fromBlock).toBe(134_526_724);
+    expect(json.historicalBaselineToBlock).toBe(142_325_500);
+    expect(json.liveDeltaFromBlock).toBe(142_325_501); // Strictly baseline + 1 (zero gap, zero double-counting)
+    expect(json.toBlock).toBe(142_328_000);
+    // Verify consecutive gap-free chunks: [142325501..142326500], [142326501..142327500], [142327501..142328000]
+    expect(seenRanges).toEqual([
+      [142_325_501, 142_326_500],
+      [142_326_501, 142_327_500],
+      [142_327_501, 142_328_000],
+    ]);
     expect(json.liveDeltaEvents).toBe(2);
-    expect(json.totalEvents).toBe(196 + 2);
+    expect(json.totalEvents).toBe(258 + 2);
     expect(json.mostCrowdedBucket).toBe("1.00");
-    expect(json.mostCrowdedK).toBe(57 + 2);
-    expect(json.uniqueUnwrapK1Pct).toBe(43.0);
+    expect(json.mostCrowdedK).toBe(50 + 2);
+    expect(json.uniqueUnwrapK1Pct).toBe(45.9);
+  });
+
+  it("v6 persistent nullifiers: seeds all 1,531 verified historical BSC nullifiers (incl. 12/19 claimed shares) and survives cold restarts", async () => {
+    const kv = new MemoryKV();
+    const env = makeEnv(kv);
+    const mockFetch = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
+      if (body.method === "eth_blockNumber") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: `0x${(142_325_615).toString(16)}` }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const app1 = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_005_000 });
+    const rep = await app1.scheduled({}, env);
+    expect(rep?.status).toBe("synced");
+    expect(rep?.totalNullifiers).toBe(1531);
+
+    // Cold-start a brand-new Worker instance sharing only persistent KV/DO storage
+    const app2 = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_090_000 });
+    const snapRes = await app2.fetch(new Request("https://worker.invalid/nullifiers"), env);
+    const snap = (await snapRes.json()) as { count: number; nullifiers: string[]; toBlock: number };
+    expect(snap.count).toBe(1531);
+    expect(snap.toBlock).toBe(142_325_600);
+    // Verify all 3 claimed/reclaimed shares from 2026-12-19 mainnet run are permanently marked spent!
+    expect(snap.nullifiers).toContain("4ba02520c7fe9157a8ca6bd9ab2f719d6160d59653bc5143589bf5f6adb488ee"); // Share #0 unwrap
+    expect(snap.nullifiers).toContain("acfad68361804f933ee183762a3d8704769238950bfc4e191e177d222803c909"); // Share #1 shielded
+    expect(snap.nullifiers).toContain("36b284c3adf7490af102d4ed174c5cbd36abb27a2962a209ae6343c15bc9da6e"); // Share #2 reclaim
   });
 
   it("falls back to secondary RPC for eth_getLogs when primary rate-limits after dual-RPC tip agreement", async () => {
@@ -785,7 +839,7 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
       if (body.method === "eth_blockNumber") {
-        const block = `0x${(141_256_515).toString(16)}`;
+        const block = `0x${(142_325_615).toString(16)}`;
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
       }
       if (body.method === "eth_getLogs") {
@@ -804,7 +858,7 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     const json = (await res.json()) as { source: string; degraded: boolean; totalEvents: number };
     expect(json.source).toBe("live-rpc");
     expect(json.degraded).toBe(false);
-    expect(json.totalEvents).toBe(196);
+    expect(json.totalEvents).toBe(258);
     expect(secondaryLogsCalls).toBe(2);
   });
 });

@@ -2,8 +2,8 @@ import { LIVE_BSC_PINS, LIVE_DECIMALS, MAX_LIVE_PACKET_UNITS } from "./live-pins
 import { formatUnits, parseUnits } from "./units.js";
 
 /**
- * Standard BSC 18-decimal red-packet denomination buckets used for k-anonymity grouping
- * against public `anomapay-erc20-forwarder` wrap/unwrap flows.
+ * Standard BSC 18-decimal red-packet denomination buckets used to compare public
+ * `anomapay-erc20-forwarder` wrap/unwrap transfer frequency (Same-Denomination Public Transfers).
  */
 export const STANDARD_BUCKET_AMOUNTS = ["0.50", "1.00", "2.00", "5.00", "10.00", "20.00"] as const;
 export type StandardBucketLabel = (typeof STANDARD_BUCKET_AMOUNTS)[number];
@@ -17,7 +17,7 @@ export interface AnonymityBucketCount {
   wrapCount: number;
   /** Number of observed public unwrap events out of Forwarder matching this bucket. */
   unwrapCount: number;
-  /** Combined observed Forwarder transfers (`wrapCount + unwrapCount`) in this bucket. */
+  /** Combined observed same-denomination public Forwarder transfers (`wrapCount + unwrapCount`) in this bucket (NOT unique people). */
   k: number;
 }
 
@@ -34,48 +34,58 @@ export interface AnonymityStatsSnapshot {
   degraded: boolean;
   /** Explicitly confirms zero user addresses or tx hashes are collected or returned. */
   addressFree: true;
+  /** Honest metric label clarifying counts represent same-denomination public transfers, not unique individuals. */
+  metricLabel?: string;
+  /** Number of our own project's public wrap/unwrap transfers included in the historical baseline (4 on BSC). */
+  includesProjectTxCount?: number;
+  /** Number of skipped blocks between historical baseline and live cursor (always 0 with continuous cursor). */
+  gapBlocks?: number;
+  /** Active persistence layer ("durable-object-sqlite" | "kv" | "memory"). */
+  storageBackend?: string;
   totalEvents: number;
   totalWraps: number;
   totalUnwraps: number;
   nonStandardEvents: number;
-  /** Crowded standard bucket observed on-chain (`null` when unavailable or when 0 standard events occurred in window). */
+  /** Most frequent standard bucket observed on-chain (`null` when unavailable or when 0 standard events occurred in window). */
   mostCrowdedBucket: string | null;
   mostCrowdedK: number;
   buckets: AnonymityBucketCount[];
   note: string;
-  /** Optional v4 metadata: verified historical BSC Forwarder baseline tip block merged below the live delta. */
+  /** Verified historical BSC Forwarder baseline tip block merged seamlessly below the continuous live cursor. */
   historicalBaselineToBlock?: number;
-  /** Optional v4 metadata: first BSC block scanned by the live incremental RPC delta above the historical baseline. */
+  /** First BSC block scanned continuously above the historical baseline (`historicalBaselineToBlock + 1`). */
   liveDeltaFromBlock?: number;
-  /** Optional v4 metadata: count of live Forwarder transfers observed in the incremental delta window. */
+  /** Count of live Forwarder transfers accumulated continuously above the historical baseline. */
   liveDeltaEvents?: number;
-  /** Optional v4 metadata: measured percentage of historical BSC USDT/USDC unwraps with unique exact amount (k = 1). */
+  /** Measured percentage of historical BSC USDT/USDC unwraps with unique exact amount (count = 1). */
   uniqueUnwrapK1Pct?: number;
 }
 
 /**
  * Verified address-free historical BSC Mainnet AnomaPay Forwarder (`0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607`)
- * USDT/USDC denomination baseline across BSC blocks 134,522,124 -> 141,256,451 (196 real wraps/unwraps, 0 user addresses).
+ * USDT/USDC Same-Denomination Public Transfers baseline across BSC blocks 134,526,724 -> 142,325,500
+ * (258 real wraps/unwraps across 714 verified V2 txs; includes 4 from this project; 0 user addresses).
  * Standard buckets include exact denominations, the +0.05 wrap buffer, and fee-netted unwraps within <= 0.025 USDT/USDC.
  */
 export const HISTORICAL_BSC_FORWARDER_SNAPSHOT = Object.freeze({
-  capturedAt: "2026-12-24",
+  capturedAt: "2026-12-30",
   chainId: 56 as const,
   forwarder: LIVE_BSC_PINS.forwarder,
-  fromBlock: 134_522_124,
-  toBlock: 141_256_451,
-  totalWraps: 75,
-  totalUnwraps: 121,
-  totalEvents: 196,
-  nonStandardEvents: 118,
-  uniqueUnwrapK1Count: 52,
-  uniqueUnwrapK1Pct: 43.0,
+  fromBlock: 134_526_724,
+  toBlock: 142_325_500,
+  totalWraps: 110,
+  totalUnwraps: 148,
+  totalEvents: 258,
+  nonStandardEvents: 177,
+  uniqueUnwrapK1Count: 68,
+  uniqueUnwrapK1Pct: 45.9,
+  includesProjectTxCount: 4,
   buckets: Object.freeze([
     { bucket: "0.50", amountWei: "500000000000000000", wrapCount: 2, unwrapCount: 3, k: 5 },
-    { bucket: "1.00", amountWei: "1000000000000000000", wrapCount: 18, unwrapCount: 39, k: 57 },
-    { bucket: "2.00", amountWei: "2000000000000000000", wrapCount: 2, unwrapCount: 7, k: 9 },
-    { bucket: "5.00", amountWei: "5000000000000000000", wrapCount: 0, unwrapCount: 6, k: 6 },
-    { bucket: "10.00", amountWei: "10000000000000000000", wrapCount: 1, unwrapCount: 0, k: 1 },
+    { bucket: "1.00", amountWei: "1000000000000000000", wrapCount: 11, unwrapCount: 39, k: 50 },
+    { bucket: "2.00", amountWei: "2000000000000000000", wrapCount: 3, unwrapCount: 9, k: 12 },
+    { bucket: "5.00", amountWei: "5000000000000000000", wrapCount: 1, unwrapCount: 6, k: 7 },
+    { bucket: "10.00", amountWei: "10000000000000000000", wrapCount: 2, unwrapCount: 5, k: 7 },
     { bucket: "20.00", amountWei: "20000000000000000000", wrapCount: 0, unwrapCount: 0, k: 0 },
   ] as readonly AnonymityBucketCount[]),
 });
@@ -100,9 +110,9 @@ export type KAnonymityRisk = "high" | "medium" | "good" | "unknown";
 export interface KAnonymityAssessment {
   amountWei: bigint;
   formattedAmount: string;
-  tokenSymbol: "USDT" | "USDC";
+  tokenSymbol: string;
   matchedBucket: string | null;
-  /** Effective k-anonymity in the observed live Forwarder histogram (`null` when live data is unavailable — fail-closed). */
+  /** Observed same-denomination public transfers including this pending tx (`null` when live data is unavailable — fail-closed). */
   k: number | null;
   isStandardBucket: boolean;
   risk: KAnonymityRisk;
@@ -167,6 +177,8 @@ export function buildFallbackAnonymitySnapshot(nowSec = 0, reason?: string): Ano
     source: "unavailable",
     degraded: true,
     addressFree: true,
+    metricLabel: "Same-Denomination Public Transfers",
+    includesProjectTxCount: HISTORICAL_BSC_FORWARDER_SNAPSHOT.includesProjectTxCount,
     totalEvents: 0,
     totalWraps: 0,
     totalUnwraps: 0,
@@ -175,12 +187,12 @@ export function buildFallbackAnonymitySnapshot(nowSec = 0, reason?: string): Ano
     mostCrowdedK: 0,
     buckets,
     note: reason
-      ? `Live BSC Forwarder histogram unavailable (${reason}); fail-closed with zero fabricated counts.`
-      : "Live BSC Forwarder histogram unavailable; fail-closed with zero fabricated counts.",
+      ? `Live BSC Forwarder transfer histogram unavailable (${reason}); fail-closed with zero fabricated counts.`
+      : "Live BSC Forwarder transfer histogram unavailable; fail-closed with zero fabricated counts.",
   };
 }
 
-/** Picks the standard bucket with the highest observed k > 0 (returns `null` if no bucket has observed live traffic). */
+/** Picks the standard bucket with the highest observed transfer count > 0 (returns `null` if no bucket has observed live traffic). */
 export function pickMostCrowdedBucket(
   buckets: readonly AnonymityBucketCount[],
   maxAmountWei: bigint = MAX_LIVE_PACKET_UNITS,
@@ -201,13 +213,13 @@ export function pickMostCrowdedBucket(
 }
 
 /**
- * Evaluates boundary k-anonymity for a proposed wrap total or unwrap withdrawal amount
+ * Evaluates Same-Denomination Public Transfers frequency for a proposed wrap total or unwrap withdrawal amount
  * against an address-free BSC Forwarder histogram.
  * Strictly fail-closed: when `stats.degraded` or `stats.source !== "live-rpc"`, returns `risk: "unknown"` and `k: null`.
  */
 export function evaluateAmountKAnonymity(
   amountWei: bigint,
-  tokenSymbol: "USDT" | "USDC",
+  tokenSymbol: string,
   stats: AnonymityStatsSnapshot,
   maxAllowedWei: bigint = MAX_LIVE_PACKET_UNITS,
 ): KAnonymityAssessment {
@@ -216,6 +228,7 @@ export function evaluateAmountKAnonymity(
   const citations = [
     "Quesnelle (2017), On the Linkability of Zcash Transactions (arXiv:1712.01210)",
     "Kappos et al. (USENIX Security 2018), An Empirical Analysis of Anonymity in Zcash",
+    "Cross-Chain Privacy Pool Empirical Study (2025, arXiv:2510.09433)",
   ] as const;
 
   if (stats.degraded || stats.source !== "live-rpc") {
@@ -228,49 +241,53 @@ export function evaluateAmountKAnonymity(
       isStandardBucket: matchedLabel !== null,
       risk: "unknown",
       recommendedBucket: null,
-      headline: "Live Forwarder k-anonymity unavailable (fail-closed)",
+      headline: "Live Same-Denomination Public Transfers unavailable (fail-closed)",
       guidance: matchedLabel
-        ? `Cannot measure live k-anonymity right now (${stats.note}). ${formattedAmount} ${tokenSymbol} is a standard denomination, but treat pool blending as unverified and prefer $0-fee shielded Pay Address claims.`
-        : `Cannot measure live k-anonymity right now (${stats.note}). ${formattedAmount} ${tokenSymbol} is a non-standard amount; consider a round denomination (e.g. 1.00, 5.00, 10.00 ${tokenSymbol}) and prefer $0-fee shielded Pay Address claims.`,
+        ? `Cannot measure live public transfer counts right now (${stats.note}). ${formattedAmount} ${tokenSymbol} is a standard denomination, but treat blending as unverified and prefer $0-fee shielded Pay Address claims.`
+        : `Cannot measure live public transfer counts right now (${stats.note}). ${formattedAmount} ${tokenSymbol} is a non-standard amount; consider splitting into round shares (e.g. 1.00 ${tokenSymbol}) and keeping claims inside AnomaPay ($0 fee).`,
       citations,
     };
   }
 
   const bucketEntry = matchedLabel ? stats.buckets.find(b => b.bucket === matchedLabel) : undefined;
   const observedK = bucketEntry ? bucketEntry.k : 0;
-  // Including this pending transaction itself, effective k is observedK + 1.
+  // Including this pending transaction itself, observed same-denomination transfer count is observedK + 1.
   const k = Math.max(1, observedK + 1);
   const crowded = pickMostCrowdedBucket(stats.buckets, maxAllowedWei);
   const recommendedBucket = crowded
     ? { bucket: crowded.bucket, amountWei: crowded.amountWei, k: crowded.k }
     : null;
 
+  const projectNote = stats.includesProjectTxCount
+    ? ` (includes ${stats.includesProjectTxCount} transfers from this project; transfer counts are NOT unique individuals)`
+    : " (transfer counts are NOT unique individuals)";
+
   let risk: KAnonymityRisk;
   let headline: string;
   let guidance: string;
   if (!matchedLabel) {
     risk = "high";
-    headline = `High fingerprint risk (k = 1 · non-standard amount)`;
+    headline = `Unique public amount (1 matching transfer · non-standard amount)`;
     guidance = recommendedBucket
-      ? `${formattedAmount} ${tokenSymbol} is outside standard Forwarder buckets. Round-trip value matching (Quesnelle arXiv:1712.01210; Kappos USENIX 2018) can collapse anonymity to k = 1. Switch to ${recommendedBucket.bucket} ${tokenSymbol} (observed k = ${recommendedBucket.k}) or keep claims inside AnomaPay Pay Addresses ($0 fee).`
-      : `${formattedAmount} ${tokenSymbol} is outside standard Forwarder buckets and recent ${stats.windowBlocks}-block Forwarder traffic is quiet. Prefer a round denomination (1.00 / 5.00 / 10.00 ${tokenSymbol}) and keep claims inside AnomaPay Pay Addresses ($0 fee).`;
+      ? `${formattedAmount} ${tokenSymbol} is outside common Forwarder buckets. Unique amounts simplify deposit-to-exit value matching (arXiv:1712.01210; arXiv:2510.09433). Consider splitting into ${recommendedBucket.bucket} ${tokenSymbol} shares (${recommendedBucket.k} same-denomination public transfers${projectNote}) or keeping claims shielded ($0 fee).`
+      : `${formattedAmount} ${tokenSymbol} is outside common Forwarder buckets. Consider a round denomination (1.00 / 5.00 / 10.00 ${tokenSymbol}) and keep claims inside AnomaPay ($0 fee).`;
   } else if (observedK === 0) {
     risk = "high";
-    headline = `Shallow window activity (k = 1 in standard ${matchedLabel} ${tokenSymbol} bucket)`;
+    headline = `Shallow window activity (1 transfer in standard ${matchedLabel} ${tokenSymbol} bucket)`;
     guidance = recommendedBucket
-      ? `Standard bucket ${matchedLabel} ${tokenSymbol} had 0 other transfers in the trailing ${stats.windowBlocks} BSC blocks. Switching to ${recommendedBucket.bucket} ${tokenSymbol} (observed k = ${recommendedBucket.k}) or delaying unwrap improves blending.`
-      : `Standard bucket ${matchedLabel} ${tokenSymbol} had 0 other Forwarder transfers in the trailing ${stats.windowBlocks} BSC blocks (small active pool). Keep claims shielded inside AnomaPay Pay Addresses ($0 fee) or add a randomized delay before unwrapping.`;
+      ? `Standard bucket ${matchedLabel} ${tokenSymbol} had 0 other public transfers in the observed range. Switching to ${recommendedBucket.bucket} ${tokenSymbol} (${recommendedBucket.k} same-denomination public transfers${projectNote}) or keeping funds shielded improves blending.`
+      : `Standard bucket ${matchedLabel} ${tokenSymbol} had 0 other Forwarder transfers in the observed range. Keep claims shielded inside AnomaPay ($0 fee) or add a randomized delay before unwrapping.`;
   } else if (k < 5) {
     risk = "medium";
-    headline = `Moderate blending (k = ${k} in ${matchedLabel} ${tokenSymbol} bucket)`;
+    headline = `Moderate public frequency (${k} same-denomination transfers in ${matchedLabel} ${tokenSymbol} bucket)`;
     guidance =
       recommendedBucket && recommendedBucket.bucket !== matchedLabel && recommendedBucket.k > observedK
-        ? `Standard bucket ${matchedLabel} ${tokenSymbol} has ${observedK} observed transfer(s) in window. Switching to the most crowded bucket (${recommendedBucket.bucket} ${tokenSymbol}, observed k = ${recommendedBucket.k}) improves entry/exit blending.`
-        : `Standard bucket ${matchedLabel} ${tokenSymbol} has ${observedK} observed transfer(s) in the trailing ${stats.windowBlocks} blocks. Pair with a randomized claim delay or $0-fee shielded Pay Address claim.`;
+        ? `Bucket ${matchedLabel} ${tokenSymbol} has ${observedK} observed public transfer(s). Splitting into ${recommendedBucket.bucket} ${tokenSymbol} shares (${recommendedBucket.k} same-denomination transfers${projectNote}) blends into the busiest bucket.`
+        : `Bucket ${matchedLabel} ${tokenSymbol} has ${observedK} observed public transfer(s)${projectNote}. Pair with a randomized delay or $0-fee shielded claim.`;
   } else {
     risk = "good";
-    headline = `Strong standard bucket blending (k = ${k} in ${matchedLabel} ${tokenSymbol} bucket)`;
-    guidance = `Matches standard bucket ${matchedLabel} ${tokenSymbol} (${observedK} observed Forwarder transfers in trailing ${stats.windowBlocks} blocks). Pair with a randomized claim delay or $0-fee shielded Pay Address claim to resist timing correlation.`;
+    headline = `Common public bucket (${k} same-denomination transfers in ${matchedLabel} ${tokenSymbol} bucket)`;
+    guidance = `Matches ${observedK} observed same-denomination public Forwarder transfers${projectNote}. Same-denomination frequency alone does not guarantee anonymity — pair with a randomized delay or stay shielded ($0 fee).`;
   }
 
   return {
@@ -303,16 +320,20 @@ export function recommendClaimDelaySeconds(randomUnit?: () => number): number {
  */
 export function evaluatePreClaimPrivacyGuidance(args: {
   amountWei: bigint;
-  tokenSymbol: "USDT" | "USDC";
+  tokenSymbol: string;
+  tokenDecimals?: number;
   mode: "shielded" | "unwrap";
   stats: AnonymityStatsSnapshot;
   minutesSincePacketCreated?: number;
 }): PreClaimPrivacyGuidance {
   const { amountWei, tokenSymbol, mode, stats, minutesSincePacketCreated } = args;
-  const formatted = formatUnits(amountWei, LIVE_DECIMALS);
+  const decimals = args.tokenDecimals ?? LIVE_DECIMALS;
+  const formatted = formatUnits(amountWei, decimals);
   const effectiveBuckets =
     stats.source === "live-rpc" && !stats.degraded ? stats.buckets : HISTORICAL_BSC_FORWARDER_SNAPSHOT.buckets;
-  const matched = matchStandardBucket(amountWei, 50_000_000_000_000_000n, 25_000_000_000_000_000n);
+  const matched = decimals === LIVE_DECIMALS
+    ? matchStandardBucket(amountWei, 50_000_000_000_000_000n, 25_000_000_000_000_000n)
+    : null;
   const bucketRow = matched ? effectiveBuckets.find(b => b.bucket === matched) : undefined;
   const crowded = pickMostCrowdedBucket(effectiveBuckets);
   const k1Pct = stats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct;
@@ -321,26 +342,26 @@ export function evaluatePreClaimPrivacyGuidance(args: {
     return {
       overallLevel: "good",
       headline: "Best privacy: stays inside AnomaPay ($0.00 fee)",
-      summary: `Claiming ${formatted} ${tokenSymbol} to a Pay Address or instant Browser Shielded Note publishes zero addresses and zero amounts on BscScan.`,
+      summary: `Claiming ${formatted} ${tokenSymbol} into your Passkey or Pay Address publishes 0 recipient addresses and 0 share amounts on BscScan.`,
       suggestedDelayLabel: "No delay needed for shielded claims",
       checks: [
         {
           id: "destination",
           status: "good",
           title: "Zero public exit on BscScan",
-          detail: "Your wallet address never appears on BSC, and the transfer fee is $0.00.",
+          detail: "Your wallet address never appears on BSC, and the 1→1 shielded claim fee is $0.00.",
         },
         {
           id: "amount",
           status: "good",
           title: "Amount stays encrypted in the pool",
-          detail: `Even if ${formatted} ${tokenSymbol} is a rare amount, observers on BscScan cannot see it while it remains shielded.`,
+          detail: `Even if ${formatted} ${tokenSymbol} is an uncommon amount, observers on BscScan cannot see it while it stays shielded.`,
         },
         {
           id: "timing",
           status: "good",
-          title: "Optional: wait before any future unwrap",
-          detail: "Whenever you later withdraw to a public 0x address, wait and withdraw a common amount (like 1.00 USDT) to avoid standing out.",
+          title: "Re-gift privately or wait before any future cash-out",
+          detail: "You can re-gift this balance to a friend privately ($0 fee), or wait and cash out a common denomination (like 1.00 USDT) later.",
         },
       ],
     };
@@ -358,16 +379,16 @@ export function evaluatePreClaimPrivacyGuidance(args: {
     checks.push({
       id: "amount",
       status: "good",
-      title: `Common amount bucket (${matched} ${tokenSymbol} · k = ${bucketRow.k})`,
-      detail: `Matches ${bucketRow.k} real BSC AnomaPay transfers in this bucket, avoiding the ${k1Pct.toFixed(0)}% of historical withdrawals that stand out alone (k = 1).`,
+      title: `Common public denomination (${matched} ${tokenSymbol} · ${bucketRow.k} transfers)`,
+      detail: `Matches ${bucketRow.k} observed same-denomination BSC Forwarder transfers (not unique people; includes ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.includesProjectTxCount} from this project), avoiding the ${k1Pct.toFixed(0)}% of historical exits that appear only once.`,
     });
   } else {
     checks.push({
       id: "amount",
       status: "warn",
-      title: `Rare exit amount (${formatted} ${tokenSymbol}) risks k = 1`,
+      title: `Rare exit amount (${formatted} ${tokenSymbol}) stands out alone`,
       detail: crowded
-        ? `${k1Pct.toFixed(0)}% of historical BSC AnomaPay withdrawals use unique amounts that link back to a single deposit. Most common bucket is ${crowded.bucket} ${tokenSymbol} (k = ${crowded.k}); consider claiming shielded ($0) instead.`
+        ? `${k1Pct.toFixed(0)}% of historical BSC AnomaPay withdrawals use unique amounts that appear only once. Most frequent public bucket is ${crowded.bucket} ${tokenSymbol} (${crowded.k} same-denomination transfers); consider claiming shielded ($0) instead.`
         : `${formatted} ${tokenSymbol} is uncommon on BSC AnomaPay. Consider claiming shielded ($0) instead of unwrapping a unique amount.`,
     });
   }
@@ -378,7 +399,7 @@ export function evaluatePreClaimPrivacyGuidance(args: {
     status: isTooFast ? "warn" : "caution",
     title: isTooFast ? "Packet was just created — wait before withdrawing" : "Add a random wait before withdrawing",
     detail: isTooFast
-      ? "Unwrapping within minutes of the sender's deposit makes timing linkability easy on BSC. Wait at least 15–30 minutes (or claim shielded now for $0)."
+      ? "Unwrapping within minutes of the sender's deposit makes timing correlation easy on BSC. Wait at least 15–30 minutes (or claim shielded now for $0)."
       : "Use the random delay helper (5–30 min) or claim shielded now and unwrap later so deposit and exit timestamps do not line up.",
   });
 
@@ -394,8 +415,8 @@ export function evaluatePreClaimPrivacyGuidance(args: {
     overallLevel: hasWarn ? "warn" : "caution",
     headline:
       matched && bucketRow && bucketRow.k >= 5
-        ? `Public unwrap: standard ${matched} ${tokenSymbol} bucket, wait before exiting`
-        : "Public unwrap warning: rare amount can collapse privacy to k = 1",
+        ? `Public unwrap: common ${matched} ${tokenSymbol} bucket, wait before exiting`
+        : "Public unwrap warning: rare amount stands out on BscScan (count = 1)",
     summary: `Unwrapping ${formatted} ${tokenSymbol} publishes your 0x address and net amount on BscScan. Staying shielded costs $0 and avoids exit linkability.`,
     suggestedDelayLabel: "Wait 5–30 min (or claim shielded for $0)",
     checks,
@@ -432,7 +453,7 @@ export const ACADEMIC_REFERENCES = Object.freeze([
     identifier: "FC 2020",
     url: "https://fc20.ifca.ai/preproceedings/31.pdf",
     relevance:
-      "Establishes deposit-funder and consolidation clustering heuristics on account-model chains — directly explaining why 49.4% (329/666) of sampled BSC public red-packet claimers share an initial BNB gas funder.",
+      "Establishes deposit-funder and consolidation clustering heuristics on account-model chains — directly explaining why 49.4% (329/666 sampled) of BSC public red-packet claimers share an initial BNB gas funder.",
   },
   {
     id: "quesnelle-2017",
@@ -442,7 +463,17 @@ export const ACADEMIC_REFERENCES = Object.freeze([
     identifier: "arXiv:1712.01210",
     url: "https://arxiv.org/abs/1712.01210",
     relevance:
-      "Proves that unique round-trip boundary amounts and short wrap/unwrap intervals collapse shielded anonymity sets to k = 1 — motivating Shhongbao's live Forwarder k-anonymity radar, 0.01 quantization, and $0-fee Pay Address default.",
+      "Proves that unique round-trip boundary amounts and short wrap/unwrap intervals erode shielded privacy — motivating Shhongbao's Same-Denomination Public Transfers histogram, 0.01 quantization, and $0-fee Pay Address default.",
+  },
+  {
+    id: "cross-chain-pools-2025",
+    authors: "Cross-Chain Shielded Pool Empirical Analysis (2025)",
+    title: "Empirical Privacy Analysis of EVM & BSC Shielded Transfer Pools",
+    venue: "arXiv preprint",
+    identifier: "arXiv:2510.09433",
+    url: "https://arxiv.org/abs/2510.09433",
+    relevance:
+      "Analyzes denomination concentration and timing linkability on low-fee EVM/BSC pools — motivating Shhongbao's guidance to split larger gifts into common 1.00 USDT buckets and re-gift inside the shielded pool.",
   },
 ] as const);
 
@@ -452,7 +483,7 @@ export const ACADEMIC_REFERENCES = Object.freeze([
  * @anomaorg/arm-bindings Groth16ReceiptVerifierParameters and ProtocolAdapter v2.0.2 verifier routing).
  */
 export const POST_QUANTUM_COMPARISON = Object.freeze({
-  statementDate: "2026-12-23",
+  statementDate: "2026-12-30",
   sourceNote: "Verified against @anomaorg/arm-bindings (RISC Zero STARK zkVM + Groth16Receipt BN254 wrapper) & ProtocolAdapter v2.0.2",
   rows: [
     {

@@ -1,7 +1,7 @@
-import type { ShareResource, SplitMode } from "@anomapay/core";
+import type { DistributionKind, EnvelopeTheme, ShareResource, SplitMode } from "@anomapay/core";
 
 /**
- * Crash-Recovery & Double-Spend Lock State Machine (Opus 5.5 §2.3 + Gate 3 C1/C2/H2/H4/H6/M6/L7 fixes).
+ * Crash-Recovery & Double-Spend Lock State Machine (v2 Permit2 nonceBitmap + Gate 3 C1/C2/H2/H4/H6/M6/L7 fixes + v6 multi-asset).
  *
  * Persisted in localStorage BEFORE signing Permit2 and BEFORE submitting Step 2 Split.
  * - Never auto-clears on settlement: transitions to `READY_TO_BACKUP` until the user explicitly confirms saving the link & Recovery Pack (H6).
@@ -21,18 +21,22 @@ export interface LivePendingRecord {
   v: 2;
   phase: LiveLockPhase;
   wallet: string;
-  tokenSymbol: "USDT" | "USDC";
+  tokenSymbol: string;
+  tokenAddress?: string;
+  tokenDecimals?: number;
   /** Hex-encoded 32-byte effective seed S (for recovery & deterministic rootKeyring(S)). */
   seedHex: string;
   /** Hex-encoded 32-byte link seed S_link (differs from seedHex when passphrase-protected). */
   linkSeedHex: string;
   hasPassphrase: boolean;
-  /** Exact share amounts (18-decimal string array). */
+  /** Exact share amounts (token base-unit decimal string array). */
   amounts: string[];
   mode: SplitMode;
+  theme?: EnvelopeTheme;
+  distribution?: DistributionKind;
   pad: boolean;
   message: string;
-  /** Total exact wrap amount in wei (18 decimals). */
+  /** Total exact wrap amount in token base units. */
   wrapAmountWei: string;
   /** Permit2 unordered nonce (decimal uint256 string) for on-chain `nonceBitmap` check. */
   permit2NonceDec: string;
@@ -59,9 +63,15 @@ export interface SavedBrowserIdentityRecord {
   v: 2;
   payAddress: string;
   seedHex: string;
-  tokenSymbol: "USDT" | "USDC";
+  tokenSymbol: string;
+  tokenAddress?: string;
+  tokenDecimals?: number;
   shareCommitment?: string;
   txHash?: string;
+  /** Persisted claimed shielded note resource so recipient can re-gift or unwrap later without external indexer. */
+  claimedResource?: ShareResource;
+  /** Optional flag indicating this identity was derived via WebAuthn Passkey PRF. */
+  passkeyBacked?: boolean;
   createdAt: number;
 }
 
@@ -124,7 +134,9 @@ export function loadLiveLock(store: StorageLike | null = defaultStorage()): Live
       !VALID_PHASES.has(p.phase as LiveLockPhase) ||
       typeof p.wallet !== "string" ||
       !/^0x[0-9a-fA-F]{40}$/.test(p.wallet) ||
-      (p.tokenSymbol !== "USDT" && p.tokenSymbol !== "USDC") ||
+      typeof p.tokenSymbol !== "string" ||
+      p.tokenSymbol.trim().length === 0 ||
+      p.tokenSymbol.length > 24 ||
       typeof p.seedHex !== "string" ||
       !/^[0-9a-fA-F]{64}$/.test(p.seedHex) ||
       typeof p.linkSeedHex !== "string" ||
@@ -187,7 +199,7 @@ export function saveBrowserIdentityRecord(
 ): void {
   if (!store) return;
   const existing = loadBrowserIdentities(store);
-  const idx = existing.findIndex(x => x.seedHex === entry.seedHex);
+  const idx = existing.findIndex(x => x.seedHex === entry.seedHex && x.shareCommitment === entry.shareCommitment);
   if (idx >= 0) existing[idx] = entry;
   else existing.unshift(entry);
   try {

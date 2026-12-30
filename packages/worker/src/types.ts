@@ -4,15 +4,27 @@ export interface KVStore {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+/** Minimal Cloudflare DurableObjectNamespace-compatible interface (zero external types required). */
+export interface DurableObjectStubLike {
+  fetch(request: Request): Promise<Response>;
+}
+
+export interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): DurableObjectStubLike;
+}
+
 /** Cloudflare Worker bindings environment. */
 export interface WorkerEnv {
   SHHONGBAO_KV?: KVStore;
+  SHHONGBAO_STATE?: DurableObjectNamespaceLike;
   CHAIN_ID?: string;
   PROTOCOL_ADAPTER?: string;
   FORWARDER_ADDRESS?: string;
   ACTION_EXECUTED_TOPIC?: string;
   PRIMARY_RPC_URL?: string;
   SECONDARY_RPC_URL?: string;
+  FALLBACK_RPC_URL?: string;
   CONFIRMATION_LAG_BLOCKS?: string;
   MAX_RPC_DIVERGENCE_BLOCKS?: string;
   START_BLOCK?: string;
@@ -25,7 +37,7 @@ export interface WorkerEnv {
   CORS_ORIGIN?: string;
 }
 
-/** Opaque manifest record persisted in KV. The Worker never sees plaintext, amounts, S, or sender identity. */
+/** Opaque manifest record persisted in KV/DO. The Worker never sees plaintext, amounts, S, or sender identity. */
 export interface StoredManifestRecord {
   v: 1;
   id: string;
@@ -70,6 +82,7 @@ export interface AnonymityBucketCount {
   amountWei: string;
   wrapCount: number;
   unwrapCount: number;
+  /** Combined observed same-denomination public Forwarder transfers (`wrapCount + unwrapCount`). */
   k: number;
 }
 
@@ -84,6 +97,10 @@ export interface AnonymityStatsSnapshot {
   source: "live-rpc" | "unavailable";
   degraded: boolean;
   addressFree: true;
+  metricLabel?: string;
+  includesProjectTxCount?: number;
+  gapBlocks?: number;
+  storageBackend?: string;
   totalEvents: number;
   totalWraps: number;
   totalUnwraps: number;

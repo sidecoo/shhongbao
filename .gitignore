@@ -8,3 +8,5 @@ secrets/
 coverage/
 **/reports/mutation/
 .stryker-tmp/
+*.local.json
+v6-mainnet-run-output.local.json

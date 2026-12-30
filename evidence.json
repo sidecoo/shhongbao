@@ -2,13 +2,23 @@
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "anomapay",
+    "networkId": 56,
+    "category": "settlement",
+    "operation": "permit2_wrap",
+    "verificationStatus": "receipt_checked",
     "ref": "0x6d7ffe56787019898a1265c2ef8424f8ebe7639aaad5ded4af8f3cd570eac7d4",
-    "what": "Live BSC Mainnet AnomaPay v2 Permit2 Wrap (1->1 USDT, $0 fee, zero credentials via pay.v2.prod.heliax.app; ActionExecuted ABI rootMatch/nfsMatch/cmsMatch verified true)",
+    "what": "Live BSC Mainnet AnomaPay v2 Permit2 Wrap (1->1 USDT, $0.00 fee, zero credentials via pay.v2.prod.heliax.app; ActionExecuted ABI rootMatch/nfsMatch/cmsMatch verified true)",
     "at": "2026-12-19T14:15:00Z"
   },
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "anomapay",
+    "networkId": 56,
+    "category": "settlement",
+    "operation": "shielded_split",
+    "verificationStatus": "receipt_checked",
     "ref": "0x9a0c8358cae84da242cdf14e9dd7d51193a0f3dcb9664b755db24324f803d808",
     "what": "Live BSC Mainnet AnomaPay v2 Shielded Split (1->3 red-packet shares + fee output = Tier 4; fee 0.01441 USDT, 0 BNB gas)",
     "at": "2026-12-19T14:21:00Z"
@@ -16,6 +26,11 @@
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "anomapay",
+    "networkId": 56,
+    "category": "settlement",
+    "operation": "gasless_unwrap_claim",
+    "verificationStatus": "receipt_checked",
     "ref": "0x5246b1051db5da8d20e64829f8b6d1705a039f904a7cbf1024fbeb03658d0d21",
     "what": "Live BSC Mainnet AnomaPay v2 Zero-Gas Unwrap Claim (Share #0 unwrapped to EIP-55 EVM address; fee 0.01417 USDT paid from share, 0 BNB gas)",
     "at": "2026-12-19T14:22:00Z"
@@ -23,20 +38,35 @@
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "anomapay",
+    "networkId": 56,
+    "category": "settlement",
+    "operation": "shielded_claim",
+    "verificationStatus": "receipt_checked",
     "ref": "0xfd9af1c3e0d6e233e1ceedf9538fd214419cc5decfb6d702495a1440e5ca6fc6",
-    "what": "Live BSC Mainnet AnomaPay v2 Zero-Fee Shielded Claim (Share #1 claimed 1->1 to Alice Pay Address; $0.000000 fee, 0 BNB gas)",
+    "what": "Live BSC Mainnet AnomaPay v2 Zero-Fee Shielded Claim (Share #1 claimed 1->1 to Alice Pay Address; $0.000000 fee, 0 BNB gas, 0 recipient addresses on BscScan)",
     "at": "2026-12-19T14:23:00Z"
   },
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "anomapay",
+    "networkId": 56,
+    "category": "settlement",
+    "operation": "recipient_respend_unwrap",
+    "verificationStatus": "receipt_checked",
     "ref": "0xd617c05052d7f891348cfc2c3d70fb85e6db8a1a85fcc0561a7761e8cee50a4f",
-    "what": "Live BSC Mainnet AnomaPay v2 Recipient Re-Spend & Unwrap (Alice spent her claimed shielded note to lowercase EVM address)",
+    "what": "Live BSC Mainnet AnomaPay v2 Recipient Re-Spend & Cash-Out (Recipient spent the claimed shielded note and cashed out to a 0x address; 0 BNB gas)",
     "at": "2026-12-19T14:24:00Z"
   },
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "anomapay",
+    "networkId": 56,
+    "category": "settlement",
+    "operation": "sender_reclaim",
+    "verificationStatus": "receipt_checked",
     "ref": "0x93a339d6544eb77812e4f3ee13ce20cbc2c1dac678397ea0c5ffa8145e2b56f9",
     "what": "Live BSC Mainnet AnomaPay v2 Zero-Gas Sender Reclaim (Share #2 reclaimed via deterministic recovery without Worker; 0 BNB gas)",
     "at": "2026-12-19T14:25:00Z"
@@ -45,33 +75,33 @@
     "kind": "benchmark",
     "chain": "bsc",
     "ref": "https://pay.v2.prod.heliax.app/transactions/bsc/estimate-fee",
-    "what": "Empirical BSC Mainnet v2 estimate-fee scaling on committed resource: 1->1 Wrap $0, 1->1 Shielded $0, 1->2 $0.0129, 1->4 $0.0144, 1->8 $0.0175, 1->16 $0.0238, 1->24 $0.0299, 1->32 $0.0362 USDT (maxResources=50 verified)",
-    "at": "2026-12-19T14:20:00Z"
+    "what": "Empirical BSC Mainnet v2 estimate-fee scaling on committed resource: 1->1 Wrap $0, 1->1 Shielded $0, 1->2 $0.0129, 1->4 $0.0144, 1->8 $0.0175, 1->16 $0.0238, 1->24 $0.0299, 1->32 $0.0362 USDT (maxResources=50 verified; 35 official feeEnabled BSC assets verified 2026-12-30)",
+    "at": "2026-12-30T07:05:00Z"
   },
   {
     "kind": "audit",
     "chain": "bsc",
     "ref": "https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health",
-    "what": "Live self-hosted Cloudflare Worker rolling advisory nullifier indexer (1,000-block window via 56.rpc.thirdweb.com with bsc-dataseed.bnbchain.org fail-closed dual-RPC tip-height agreement, 15-block lag, POST /nullifiers/check disabled with 410 Gone)",
-    "at": "2026-12-19T15:16:00Z"
+    "what": "Live self-hosted Cloudflare Worker v6.0.0 with persistent SQLite Durable Object (SHHONGBAO_STATE): continuous gap-free block cursor seeded with 1,531 verified BSC Mainnet nullifiers (retaining 2026-12-19 claims across cold restarts) + address-free Same-Denomination Public Transfers histogram (258 transfers, 0 skipped blocks, includes 4 from this project), fail-closed dual-RPC tip agreement, 15-block lag, POST /nullifiers/check disabled (410 Gone)",
+    "at": "2026-12-30T07:18:00Z"
   },
   {
     "kind": "audit",
     "ref": "docs/REDTEAM-REPORT.md",
-    "what": "Gate 3 independent blind red-team audits & remediation (v1: 0 Critical, 5/5 High, 6/6 Medium, 5/5 Low; v2 Live BSC audit: 2/2 Critical C1-C2, 6/6 High H1-H6, 6/6 Medium M1-M6, 9/9 Low remediated with regression tests)",
+    "what": "Internal red-team review & remediation (v1: 0 Critical, 5/5 High, 6/6 Medium, 5/5 Low; v2 Live BSC review: 2/2 Critical C1-C2, 6/6 High H1-H6, 6/6 Medium M1-M6, 9/9 Low remediated with regression tests)",
     "at": "2026-12-19T15:44:00Z"
   },
   {
     "kind": "test",
     "ref": "packages/core/reports/mutation-summary.md",
-    "what": "Stryker mutation testing on @anomapay/core: 97.87% killed (551/563 across 6 original modules; 100% on derive, manifest, padding; 0 verdict/signature survivors)",
+    "what": "Stryker mutation testing across the 6 original @anomapay/core modules: 97.87% killed (551/563; 100% on derive, manifest, padding; 0 verdict/signature survivors)",
     "at": "2026-12-18T12:00:00Z"
   },
   {
     "kind": "test",
     "ref": "packages/core/test/",
-    "what": "Unit, property (fast-check), frozen vectors, v2 Permit2 + 18-decimal units + pinned feePublicKeys + hard fee caps + deterministic randSeed + strict EIP-55 + compact #v2./#v2p. fragments + v3/v4 historical BSC Forwarder k-anonymity radar, plain-language pre-claim guidance, AES-256-GCM .shhongbao encrypted backups & STARK/academic metadata + red-team regressions (191 tests passed)",
-    "at": "2026-12-24T17:35:00Z"
+    "what": "Unit, property (fast-check), frozen vectors, v2-v6 Permit2 + 35 official BSC assets with 9/18 decimal isolation + pinned feePublicKeys + deterministic randSeed + compact #v2./#v2p. v3 themed/mode fragments + Same-Denomination Public Transfers guidance + AES-256-GCM .shhongbao encrypted backups + tamper-evident Selective-Disclosure Proof Receipts + regressions (195 tests passed)",
+    "at": "2026-12-30T07:20:00Z"
   },
   {
     "kind": "test",
@@ -82,7 +112,7 @@
   {
     "kind": "test",
     "ref": "packages/mcp/test/mcp.test.ts",
-    "what": "Zero-key @shhongbao/mcp JSON-RPC 2.0 server: 4 tools (k-anonymity radar, budget-capped packet planner, SDK Pay Address verifier, offline receipt/redacted recovery auditor) + fail-closed anti-injection & secret rejection guards (6 tests passed)",
+    "what": "Zero-key @shhongbao/mcp JSON-RPC 2.0 server: 4 tools (Same-Denomination Public Transfers radar, budget-capped packet planner, SDK Pay Address verifier, offline receipt/redacted recovery auditor) + fail-closed anti-injection & secret rejection guards (6 tests passed)",
     "at": "2026-12-23T16:12:00Z"
   },
   {
@@ -100,32 +130,37 @@
   {
     "kind": "test",
     "ref": "packages/worker/test/worker.test.ts",
-    "what": "Cloudflare Worker write-once encrypted manifest store with 30-day TTL, per-IP rate limit, Bearer/HMAC gate, 60s cache TTL, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, disabled per-share lookup (410), and address-free GET /anonymity-stats merging verified BSC Forwarder history (196 transfers) + live dual-RPC delta (12 tests passed)",
-    "at": "2026-12-24T17:35:00Z"
+    "what": "Cloudflare Worker v6.0.0: write-once encrypted manifest store, per-IP rate limit, Bearer/HMAC gate, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, persistent historical nullifiers (1,531 incl. 12/19 claims), gap-free multi-chunk continuous cursor for Same-Denomination Public Transfers (258 transfers, 0 skipped blocks), disabled per-share lookup (410) (14 tests passed)",
+    "at": "2026-12-30T07:20:00Z"
   },
   {
     "kind": "test",
     "ref": "apps/web/test/",
-    "what": "Static frontend unit, security, Live v2/v3/v4 consumer 10-second zero-wallet hero + 6 mainnet proofs, Permit2 lock & crash-recovery state machine, 18-decimal precision isolation guard, 100% EN/zh-TW i18n parity, strict CSP + _headers (with Galileo v2 opt-in), zero-tracking offline SVG share card, Worker historical+delta k-anonymity radar, opt-in Galileo v2 scan, and simulated studio regressions (27 tests passed)",
-    "at": "2026-12-24T17:35:00Z"
+    "what": "Static frontend unit, security, v6 Lunar New Year 3-theme zero-wait hero, Try-to-Track & Any BSC Tx Privacy Inspector, WebAuthn Passkey PRF & graceful fallback, 35-asset catalog, Individual vs Group separation, in-pool shielded re-gift, Permit2 lock, 100% EN/zh-TW i18n parity, strict CSP + _headers, offline SVG share card, Worker sync & Galileo v2 opt-in tests (32 tests passed)",
+    "at": "2026-12-30T07:25:00Z"
   },
   {
     "kind": "benchmark",
     "chain": "bsc",
     "ref": "THREAT-MODEL.md",
-    "what": "BSC mainnet public red-packet exposure (2026-11-20 to 12-03): 153 packets, 6,642 claims, 3,481 unique claimer addresses, 100% public; 1,566 cross-packet linkable; 49.4% (329/666) shared first funding source",
+    "what": "BSC mainnet public red-packet exposure baseline (2026-11-20 to 12-03): 153 packets, 6,642 claims, 3,481 unique claimer addresses, 100% public; 1,566 cross-packet linkable; 49.4% (329 of 666 sampled) shared first BNB funding source",
     "at": "2026-12-18T09:00:00Z"
   },
   {
     "kind": "benchmark",
     "chain": "bsc",
     "ref": "docs/SDK-FINDINGS.md",
-    "what": "BSC mainnet AnomaPay Protocol Adapter (0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b) 72h telemetry ending block 139,955,779: 20 ActionExecuted, 45 resource payloads, 11 forwarder calls",
-    "at": "2026-12-18T08:30:00Z"
+    "what": "BSC mainnet AnomaPay Protocol Adapter (0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b) verified V2 census through block 142,325,500 (2026-12-30): 714 V2 txs, 1,531 nullifiers, 258 USDT/USDC Forwarder transfers (includes 4 from this project; 45.9% unique-amount exits)",
+    "at": "2026-12-30T07:10:00Z"
   },
   {
     "kind": "tx",
     "chain": "bsc",
+    "protocol": "public-baseline",
+    "networkId": 56,
+    "category": "baseline",
+    "operation": "public_red_packet",
+    "verificationStatus": "receipt_checked",
     "ref": "0xd4134049ac9b2f7d55ae19be67159091b80c6c970949cc7eb6429b4975c6013a",
     "what": "Measured public baseline example: AgcRedPackets #1 on BSC mainnet (1,000 claims, 1,000 addresses, all amounts & creator public; 28 sampled claimers funded by 0x4e1e...cc16)",
     "at": "2026-11-20T00:00:00Z"
@@ -133,19 +168,25 @@
   {
     "kind": "audit",
     "ref": "https://github.com/anoma/anoma-app-sdk/issues/88",
-    "what": "Upstream issue & verified local patch for @anomaorg/anoma-app-sdk 2.0.1: Node.js initSdk() file: WASM fetch failure and examples/balance missing exports (prompted Heliax PR #90)",
+    "what": "Upstream issue & verified local patch for @anomaorg/anoma-app-sdk 2.0.1: Node.js initSdk() file: WASM fetch failure and examples/balance missing exports (replied to by Heliax engineer euharrison with PR #90)",
     "at": "2026-12-18T11:08:00Z"
   },
   {
     "kind": "audit",
     "ref": "https://github.com/anoma/anoma-app-sdk/pull/90",
-    "what": "Heliax official PR #90 (docs: balance example on sdk v2) opened 2026-12-22 in direct reply to our Issue #88; Galileo v2 x-discovery-key header + 401->POST /add_key contract adopted in Shhongbao v3",
+    "what": "Heliax official PR #90 (docs: balance example on sdk v2) opened 2026-12-22 and linked by euharrison directly in reply to our Issue #88; Galileo v2 x-discovery-key header + 401->POST /add_key contract adopted in Shhongbao",
     "at": "2026-12-22T16:04:52Z"
   },
   {
     "kind": "audit",
+    "ref": "docs/UPSTREAM-ANOMA-PR.md",
+    "what": "Ready-to-submit upstream PR draft for anoma/anoma-app-sdk fixing Node.js initSdk() file: WASM loading in arm-bindings/bundled/index.ts (confirmed still unfixed on main after PR #90)",
+    "at": "2026-12-30T07:25:00Z"
+  },
+  {
+    "kind": "audit",
     "ref": "docs/DESIGN.md",
-    "what": "Protocol specification & threat model v0.3: frozen HKDF-SHA256 derivation, Live Permit2 Beta (pay.v2.prod.heliax.app), compact #v2./#v2p. fragments, independent labelRef/valueRef verification, zero-trust recovery pack",
-    "at": "2026-12-19T15:16:00Z"
+    "what": "Protocol specification & threat model v0.6: frozen HKDF-SHA256 derivation, Live Permit2 Beta across 35 official BSC assets, compact #v2./#v2p. fragments, WebAuthn Passkey PRF, independent labelRef/valueRef verification, zero-trust recovery pack",
+    "at": "2026-12-30T07:25:00Z"
   }
 ]

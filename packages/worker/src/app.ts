@@ -8,6 +8,7 @@ import {
   verifyManifestUpload,
   verifyUploadHmac,
 } from "./auth.js";
+import { createDurableKvAdapter } from "./durable-state.js";
 import { MemoryKV } from "./memory-kv.js";
 import {
   DEFAULT_ACTION_EXECUTED_TOPIC,
@@ -20,6 +21,7 @@ import {
   ANONYMITY_CACHE_CONTROL,
   ANONYMITY_REFRESH_INTERVAL_SEC,
   DEFAULT_FORWARDER,
+  SAME_DENOM_METRIC_LABEL,
   readCachedAnonymityStats,
   syncForwarderAnonymityStats,
 } from "./anonymity.js";
@@ -30,11 +32,11 @@ export const HEADER_UPLOAD_SIG = "x-shhongbao-upload-sig";
 export const HEADER_UPLOAD_GATE = "x-shhongbao-upload-gate";
 export const HEADER_SIZE_TIER = "x-shhongbao-size-tier";
 
-/** Mandatory 30-day default KV expiration TTL for encrypted manifests (SHB-H01). */
+/** Mandatory 30-day default storage expiration TTL for encrypted manifests (SHB-H01). */
 export const DEFAULT_MANIFEST_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const MIN_MANIFEST_TTL_SECONDS = 60;
 export const MAX_MANIFEST_TTL_SECONDS = 90 * 24 * 60 * 60;
-/** Short 60-second safe cache TTL on GET /m/:id (SHB-H02; never 1-year immutable on eventually-consistent KV). */
+/** Short 60-second safe cache TTL on GET /m/:id (SHB-H02). */
 export const MANIFEST_CACHE_CONTROL = "public, max-age=60";
 /** Default per-IP write rate limit per 60-second sliding window (SHB-H01). */
 export const DEFAULT_RATE_LIMIT_PER_IP_PER_MINUTE = 10;
@@ -67,7 +69,7 @@ function baseHeaders(corsOrigin: string): Headers {
   );
   h.set(
     "access-control-expose-headers",
-    `${HEADER_UPLOAD_PUBKEY}, ${HEADER_UPLOAD_SIG}, ${HEADER_SIZE_TIER}, x-shhongbao-source, x-shhongbao-no-logs, x-shhongbao-address-free, retry-after`,
+    `${HEADER_UPLOAD_PUBKEY}, ${HEADER_UPLOAD_SIG}, ${HEADER_SIZE_TIER}, x-shhongbao-source, x-shhongbao-no-logs, x-shhongbao-address-free, x-shhongbao-storage, retry-after`,
   );
   h.set("x-content-type-options", "nosniff");
   h.set("referrer-policy", "no-referrer");
@@ -134,10 +136,10 @@ function parseBoundedInt(raw: string | undefined, fallback: number, min: number,
 
 /**
  * Creates a Cloudflare Workers-compatible fetch + scheduled handler.
- * Hardened against SHB-H01, SHB-H02, SHB-H03, SHB-M03, and SHB-L05:
- * - Zero request logging; stores only opaque padded ciphertext + verified upload signature with mandatory KV TTL.
- * - Optional Bearer token / HMAC-SHA256 upload gate + in-isolate per-IP sliding-window rate limiter.
- * - Short 60s Cache-Control on GET /m/:id (never 1-year immutable on eventually-consistent KV).
+ * Hardened against SHB-H01, SHB-H02, SHB-H03, SHB-M03, and SHB-L05, plus v6 persistent storage:
+ * - Prefers Cloudflare KV (`SHHONGBAO_KV`) or strongly consistent SQLite Durable Object (`SHHONGBAO_STATE`).
+ * - Continuous block cursor for BOTH nullifiers and Same-Denomination Public Transfers (zero skipped blocks!).
+ * - Zero request logging; stores only opaque padded ciphertext + verified upload signature with mandatory TTL.
  * - Per-share `POST /nullifiers/check` disabled (`410 Gone`); clients fetch full snapshot via `GET /nullifiers`.
  * - Cron sync enforces mandatory `ActionExecuted` topic0, 15-block BSC confirmation lag, and fail-closed dual-RPC verification.
  */
@@ -150,8 +152,13 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
   let lastAnonymitySyncSec = 0;
   let cachedAnonymityStats: AnonymityStatsSnapshot | null = null;
   let inFlightAnonymitySync: Promise<AnonymityStatsSnapshot> | null = null;
+  let inFlightNullifierSync: Promise<SyncReport | undefined> | null = null;
 
-  const resolveKv = (env: WorkerEnv): KVStore => env.SHHONGBAO_KV ?? fallbackKv;
+  const resolveStorage = (env: WorkerEnv): { kv: KVStore; backend: "kv" | "durable-object-sqlite" | "memory" } => {
+    if (env.SHHONGBAO_KV) return { kv: env.SHHONGBAO_KV, backend: "kv" };
+    if (env.SHHONGBAO_STATE) return { kv: createDurableKvAdapter(env.SHHONGBAO_STATE), backend: "durable-object-sqlite" };
+    return { kv: fallbackKv, backend: "memory" };
+  };
 
   function checkAndRecordIpRateLimit(ip: string, limitPerMinute: number, now: number): { allowed: boolean; retryAfterSec: number } {
     const windowStart = now - 60;
@@ -163,7 +170,6 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
     }
     prev.push(now);
     ipWriteWindows.set(ip, prev);
-    // Keep map bounded against memory growth under spoofed/distributed IPs.
     if (ipWriteWindows.size > 4096) {
       for (const [k, v] of ipWriteWindows.entries()) {
         if (v.every(ts => ts <= windowStart)) ipWriteWindows.delete(k);
@@ -172,8 +178,58 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
     return { allowed: true, retryAfterSec: 0 };
   }
 
+  async function runNullifierSync(env: WorkerEnv): Promise<SyncReport | undefined> {
+    if (!env.PRIMARY_RPC_URL) return undefined;
+    const { kv } = resolveStorage(env);
+    try {
+      const rep = await syncNullifiersFromRpc({
+        kv,
+        primaryRpcUrl: env.PRIMARY_RPC_URL,
+        secondaryRpcUrl: env.SECONDARY_RPC_URL,
+        fallbackRpcUrl: env.FALLBACK_RPC_URL,
+        protocolAdapter: env.PROTOCOL_ADAPTER ?? DEFAULT_PROTOCOL_ADAPTER,
+        actionExecutedTopic: env.ACTION_EXECUTED_TOPIC ?? DEFAULT_ACTION_EXECUTED_TOPIC,
+        chainId: Number(env.CHAIN_ID ?? "56") || 56,
+        confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
+        maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
+        maxBlockSpan: 1_000,
+        maxChunksPerRun: 5,
+        ...(env.START_BLOCK ? { startBlock: parseBoundedInt(env.START_BLOCK, 0, 0, Number.MAX_SAFE_INTEGER) } : {}),
+        fetchFn: options.fetchFn,
+        now: nowSec,
+      });
+      lastSyncNote = rep.reason ? `${rep.status}: ${rep.reason}` : rep.status;
+      lastLiveSyncSec = nowSec();
+      return rep;
+    } catch (err) {
+      lastSyncNote = `error: ${err instanceof Error ? err.message : String(err)}`;
+      return undefined;
+    }
+  }
+
+  async function runAnonymitySync(env: WorkerEnv): Promise<AnonymityStatsSnapshot> {
+    const { kv, backend } = resolveStorage(env);
+    const chainId = Number(env.CHAIN_ID ?? "56") || 56;
+    const forwarder = env.FORWARDER_ADDRESS ?? DEFAULT_FORWARDER;
+    return syncForwarderAnonymityStats({
+      kv,
+      storageBackend: backend,
+      primaryRpcUrl: env.PRIMARY_RPC_URL,
+      secondaryRpcUrl: env.SECONDARY_RPC_URL,
+      fallbackRpcUrl: env.FALLBACK_RPC_URL,
+      chainId,
+      forwarder,
+      confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
+      maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
+      windowBlocks: 1_000,
+      maxChunksPerRun: 6,
+      fetchFn: options.fetchFn,
+      now: nowSec,
+    });
+  }
+
   async function fetchHandler(request: Request, env: WorkerEnv): Promise<Response> {
-    const kv = resolveKv(env);
+    const { kv, backend } = resolveStorage(env);
     const cors = resolveCorsOrigin(request, env.CORS_ORIGIN);
     const chainId = Number(env.CHAIN_ID ?? "56") || 56;
     const protocolAdapter = env.PROTOCOL_ADAPTER ?? DEFAULT_PROTOCOL_ADAPTER;
@@ -199,25 +255,52 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
     }
 
     if (method === "GET" && path === "/health") {
-      const snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
-      return jsonResponse(200, {
-        ok: true,
-        version: "4.0.0",
-        service: "shhongbao-worker",
-        logsRequests: false,
-        chainId,
-        protocolAdapter,
-        allowedCiphertextSizes: ALLOWED_CIPHERTEXT_SIZES,
-        manifestTtlSeconds: manifestTtl,
-        rateLimitPerIpPerMinute: rateLimitPerMin,
-        uploadGateEnabled: Boolean(env.UPLOAD_AUTH_TOKEN || env.UPLOAD_HMAC_SECRET),
-        perShareNullifierCheckEnabled: false,
-        anonymityStatsEndpoint: "/anonymity-stats",
-        nullifierCount: snap.nullifiers.length,
-        syncedToBlock: snap.toBlock,
-        secondaryRpcVerified: snap.secondaryRpcVerified,
-        lastSyncNote,
-      }, cors);
+      let snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
+      // Warm persistent durable state automatically on first cold /health hit in production
+      if (
+        snap.toBlock === 0 &&
+        env.PRIMARY_RPC_URL &&
+        env.SECONDARY_RPC_URL &&
+        backend !== "memory" &&
+        nowSec() - lastLiveSyncSec >= 20
+      ) {
+        if (!inFlightNullifierSync) {
+          inFlightNullifierSync = runNullifierSync(env).finally(() => {
+            inFlightNullifierSync = null;
+          });
+        }
+        await inFlightNullifierSync;
+        snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
+      }
+      const anonSnap = await readCachedAnonymityStats(kv);
+      return jsonResponse(
+        200,
+        {
+          ok: true,
+          version: "6.0.0",
+          service: "shhongbao-worker",
+          storageBackend: backend,
+          logsRequests: false,
+          chainId,
+          protocolAdapter,
+          allowedCiphertextSizes: ALLOWED_CIPHERTEXT_SIZES,
+          manifestTtlSeconds: manifestTtl,
+          rateLimitPerIpPerMinute: rateLimitPerMin,
+          uploadGateEnabled: Boolean(env.UPLOAD_AUTH_TOKEN || env.UPLOAD_HMAC_SECRET),
+          perShareNullifierCheckEnabled: false,
+          anonymityStatsEndpoint: "/anonymity-stats",
+          anonymityMetricLabel: SAME_DENOM_METRIC_LABEL,
+          nullifierCount: snap.nullifiers.length,
+          syncedToBlock: snap.toBlock,
+          syncedFromBlock: snap.fromBlock,
+          secondaryRpcVerified: snap.secondaryRpcVerified,
+          anonymityToBlock: anonSnap?.toBlock ?? 0,
+          anonymityGapBlocks: anonSnap?.gapBlocks ?? 0,
+          lastSyncNote: lastSyncNote === "idle" && snap.toBlock > 0 ? "persisted-durable-sync" : lastSyncNote,
+        },
+        cors,
+        { "x-shhongbao-storage": backend },
+      );
     }
 
     // ---- Encrypted Manifest Store: write-once PUT /m/:id and short-TTL GET /m/:id ----
@@ -228,7 +311,6 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
       }
 
       if (method === "PUT") {
-        // Optional bearer token gate (checked before reading full body).
         if (env.UPLOAD_AUTH_TOKEN) {
           const authHeader = request.headers.get("authorization") ?? "";
           const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
@@ -267,7 +349,6 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
           }, cors);
         }
 
-        // Optional HMAC-SHA256 upload gate bound to (id, ciphertext).
         if (env.UPLOAD_HMAC_SECRET) {
           const providedMac = request.headers.get(HEADER_UPLOAD_GATE) ?? "";
           const gateOk = await verifyUploadHmac(rawId, bytes, env.UPLOAD_HMAC_SECRET, providedMac);
@@ -281,7 +362,6 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
           return jsonResponse(401, { error: "invalid upload signature" }, cors);
         }
 
-        // Write-once invariant (note: on eventually-consistent KV, clients ALSO verify link-anchored senderPubKeyPin).
         const existing = await kv.get(manifestKey(rawId));
         if (existing !== null) {
           return jsonResponse(409, { error: "manifest already exists (write-once storage)" }, cors);
@@ -335,42 +415,37 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
 
     // ---- Full Nullifier Set Snapshot (Spec 3.3.3: client compares locally) ----
     if (method === "GET" && path === "/nullifiers") {
-      if (!env.SHHONGBAO_KV && env.PRIMARY_RPC_URL && nowSec() - lastLiveSyncSec >= 20) {
-        try {
-          const rep = await syncNullifiersFromRpc({
-            kv,
-            primaryRpcUrl: env.PRIMARY_RPC_URL,
-            secondaryRpcUrl: env.SECONDARY_RPC_URL,
-            protocolAdapter,
-            actionExecutedTopic: env.ACTION_EXECUTED_TOPIC ?? DEFAULT_ACTION_EXECUTED_TOPIC,
-            chainId,
-            confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
-            maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
-            maxBlockSpan: 1_000,
-            fetchFn: options.fetchFn,
-            now: nowSec,
+      const preSnap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
+      const needsRefresh =
+        Boolean(env.PRIMARY_RPC_URL) &&
+        Boolean(env.SECONDARY_RPC_URL) &&
+        (preSnap.toBlock === 0 || nowSec() - preSnap.updatedAt >= 60) &&
+        nowSec() - lastLiveSyncSec >= 20 &&
+        (backend === "durable-object-sqlite" || backend === "memory");
+      if (needsRefresh) {
+        if (!inFlightNullifierSync) {
+          inFlightNullifierSync = runNullifierSync(env).finally(() => {
+            inFlightNullifierSync = null;
           });
-          lastSyncNote = rep.reason ? `${rep.status}: ${rep.reason}` : rep.status;
-          lastLiveSyncSec = nowSec();
-        } catch (err) {
-          lastSyncNote = `error: ${err instanceof Error ? err.message : String(err)}`;
         }
+        await inFlightNullifierSync;
       }
       const snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
-      return jsonResponse(200, { ...snap, count: snap.nullifiers.length }, cors, {
+      return jsonResponse(200, { ...snap, count: snap.nullifiers.length, storageBackend: backend }, cors, {
         "x-shhongbao-source": "cache-advisory",
+        "x-shhongbao-storage": backend,
       });
     }
 
-    // ---- Address-Free Forwarder k-Anonymity Histogram (v3 A2) ----
+    // ---- Address-Free Forwarder Same-Denomination Public Transfers Histogram ----
     if (method === "GET" && path === "/anonymity-stats") {
       const now = nowSec();
-      const forwarder = env.FORWARDER_ADDRESS ?? DEFAULT_FORWARDER;
       if (cachedAnonymityStats && now - lastAnonymitySyncSec < ANONYMITY_REFRESH_INTERVAL_SEC) {
         return jsonResponse(200, cachedAnonymityStats, cors, {
           "cache-control": ANONYMITY_CACHE_CONTROL,
           "x-shhongbao-source": cachedAnonymityStats.source,
           "x-shhongbao-address-free": "true",
+          "x-shhongbao-storage": backend,
         });
       }
       const kvCached = await readCachedAnonymityStats(kv);
@@ -381,21 +456,11 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
           "cache-control": ANONYMITY_CACHE_CONTROL,
           "x-shhongbao-source": kvCached.source,
           "x-shhongbao-address-free": "true",
+          "x-shhongbao-storage": backend,
         });
       }
       if (!inFlightAnonymitySync) {
-        inFlightAnonymitySync = syncForwarderAnonymityStats({
-          kv,
-          primaryRpcUrl: env.PRIMARY_RPC_URL,
-          secondaryRpcUrl: env.SECONDARY_RPC_URL,
-          chainId,
-          forwarder,
-          confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
-          maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
-          windowBlocks: 1_000,
-          fetchFn: options.fetchFn,
-          now: nowSec,
-        }).finally(() => {
+        inFlightAnonymitySync = runAnonymitySync(env).finally(() => {
           inFlightAnonymitySync = null;
         });
       }
@@ -408,6 +473,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         "cache-control": fresh.degraded ? "no-store" : ANONYMITY_CACHE_CONTROL,
         "x-shhongbao-source": fresh.source,
         "x-shhongbao-address-free": "true",
+        "x-shhongbao-storage": backend,
       });
     }
 
@@ -427,20 +493,12 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
 
   async function scheduledHandler(_event: unknown, env: WorkerEnv): Promise<SyncReport | undefined> {
     if (!env.PRIMARY_RPC_URL) return undefined;
-    return syncNullifiersFromRpc({
-      kv: resolveKv(env),
-      primaryRpcUrl: env.PRIMARY_RPC_URL,
-      secondaryRpcUrl: env.SECONDARY_RPC_URL,
-      protocolAdapter: env.PROTOCOL_ADAPTER ?? DEFAULT_PROTOCOL_ADAPTER,
-      actionExecutedTopic: env.ACTION_EXECUTED_TOPIC ?? DEFAULT_ACTION_EXECUTED_TOPIC,
-      chainId: Number(env.CHAIN_ID ?? "56") || 56,
-      confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
-      maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
-      maxBlockSpan: 1_000,
-      ...(env.START_BLOCK ? { startBlock: parseBoundedInt(env.START_BLOCK, 0, 0, Number.MAX_SAFE_INTEGER) } : {}),
-      fetchFn: options.fetchFn,
-      now: nowSec,
-    });
+    const report = await runNullifierSync(env);
+    // Also advance the continuous Forwarder Same-Denomination Public Transfers cursor on every cron tick!
+    if (env.SECONDARY_RPC_URL) {
+      await runAnonymitySync(env).catch(() => undefined);
+    }
+    return report;
   }
 
   return { fetch: fetchHandler, scheduled: scheduledHandler };

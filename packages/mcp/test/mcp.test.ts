@@ -228,7 +228,7 @@ describe("@shhongbao/mcp: JSON-RPC 2.0 protocol & 4 zero-key tools", () => {
     const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
     const bearerFrag = `v2.${"A".repeat(80)}`;
 
-    // 1. camelCase & snake_case private key fields (M1 exact Opus 5.5 counterexamples!)
+    // 1. camelCase & snake_case private key fields (M1 red-team counterexamples)
     for (const payload of [
       { totalAmount: "1.00", count: 1, privateKey: prefixedSecret },
       { totalAmount: "1.00", count: 1, secretKey: secretVal },
