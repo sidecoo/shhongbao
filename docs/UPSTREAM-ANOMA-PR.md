@@ -2,11 +2,14 @@
 
 - **Target Repository:** `https://github.com/anoma/anoma-app-sdk`
 - **Target Branch:** `main`
-- **Fork Patch Commit:** [`boowenchen/anoma-app-sdk@d598301`](https://github.com/boowenchen/anoma-app-sdk/commit/d598301) (linked in Issue #88 & PR #90 comments)
-- **Related Issue:** [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) ([Heliax reply comment ↗](https://github.com/anoma/anoma-app-sdk/issues/88#issuecomment-7957984476))
-- **Verified Against Upstream `main` on:** `2026-12-30`
-  - Confirmed `PR #90` (`docs: balance example on sdk v2`, opened 2026-12-22 by `euharrison`) resolved the `examples/balance` docs/imports but **did not touch `arm-bindings/bundled/index.ts`**.
-  - Upstream `arm-bindings/bundled/index.ts` on `main` still calls `await initAsync({ module_or_path: wasmUrl })` where `wasmUrl` is a `file:` URL under Node.js, causing `initSdk()` to throw in Node.js 22/24 and Vitest.
+- **Fork Branch & Commit:** [`boowenchen/anoma-app-sdk@d598301`](https://github.com/boowenchen/anoma-app-sdk/commit/d598301) (`fix/node-file-wasm-loader`, verified `ahead_by: 1, behind_by: 0` against upstream `main`, `+18 / -2` lines on `arm-bindings/bundled/index.ts`)
+- **Upstream Compare Diff:** [`anoma/anoma-app-sdk@main...boowenchen:fix/node-file-wasm-loader`](https://github.com/anoma/anoma-app-sdk/compare/main...boowenchen:fix/node-file-wasm-loader)
+- **Related Issue & PR:** [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) ([Heliax reply comment ↗](https://github.com/anoma/anoma-app-sdk/issues/88#issuecomment-7957984476)) · [PR #90](https://github.com/anoma/anoma-app-sdk/pull/90)
+- **PR Submission Attempt Verified On:** `2026-12-31`
+  - Attempted formal PR submission via `gh pr create -R anoma/anoma-app-sdk --base main --head boowenchen:fix/node-file-wasm-loader` and REST `POST /repos/anoma/anoma-app-sdk/pulls` using UTF-8 `--body-file`.
+  - Upstream repository enforces external fork PR restrictions (`GraphQL: boowenchen does not have the correct permissions to execute CreatePullRequest`; REST `HTTP 404 Not Found`).
+  - Confirmed `PR #90` (`docs: balance example on sdk v2`, opened 2026-12-22 by `euharrison`) resolved `examples/balance` docs/imports but **still does not touch `arm-bindings/bundled/index.ts`**.
+  - Posted verified clickable commit and upstream compare diff links on [Issue #88 (`#issuecomment-8213969579`)](https://github.com/anoma/anoma-app-sdk/issues/88#issuecomment-8213969579) and [PR #90 (`#issuecomment-8213928383`)](https://github.com/anoma/anoma-app-sdk/pull/90#issuecomment-8213928383) (both read back verified clean UTF-8, `bad_ctrl=[]`) for one-click maintainer cherry-pick.
 
 ---
 

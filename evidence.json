@@ -136,8 +136,8 @@
   {
     "kind": "test",
     "ref": "apps/web/test/",
-    "what": "Static frontend unit, security, v6 Lunar New Year (Year of the Goat) 3-theme zero-wait hero, judge-exhausted demo fallback, Try-to-Track & Any BSC Tx Privacy Inspector, WebAuthn Passkey PRF memory-only seed & discoverable recovery, low-price XAN split-fee preflight, regift crash-recovery lock, Step2 resume, claim collision retry, real footer sync status, 35-asset catalog, Permit2 lock, 100% EN/zh-TW i18n parity, strict CSP + _headers, offline SVG share card & Galileo v2 opt-in tests (38 tests passed)",
-    "at": "2026-12-31T00:51:00Z"
+    "what": "Static frontend unit, security, v6 Lunar New Year (Year of the Goat) 3-theme zero-wait hero with 1-click USDT/XAUM/NVDAB/XAN multi-asset switcher, 390x844 mobile unseal UX & Dual-Phone Sender<->Recipient Split-View Preview, pure offline ISO/IEC 18004 QR code + 2027 Share Card export, judge-exhausted celebration fallback, Try-to-Track & Any BSC Tx Privacy Inspector, WebAuthn Passkey PRF memory-only seed & discoverable recovery, low-price XAN split-fee preflight, regift crash-recovery lock, Step2 resume, claim collision retry, real footer sync status, 35-asset catalog, Permit2 lock, 100% EN/zh-TW i18n parity, strict CSP + _headers & Galileo v2 opt-in tests (41 tests passed)",
+    "at": "2026-12-31T02:50:00Z"
   },
   {
     "kind": "benchmark",
@@ -180,8 +180,8 @@
   {
     "kind": "audit",
     "ref": "docs/UPSTREAM-ANOMA-PR.md",
-    "what": "Ready-to-submit upstream PR draft for anoma/anoma-app-sdk fixing Node.js initSdk() file: WASM loading in arm-bindings/bundled/index.ts (confirmed still unfixed on main after PR #90)",
-    "at": "2026-12-30T07:25:00Z"
+    "what": "Verified upstream patch boowenchen/anoma-app-sdk@d598301 (ahead_by=1, behind_by=0) fixing Node.js initSdk() file: WASM loading in arm-bindings/bundled/index.ts; verified 2026-12-31 that anoma/anoma-app-sdk restricts external fork PR creation (CreatePullRequest denied), so clickable commit + compare diff links are posted on Issue #88 & PR #90",
+    "at": "2026-12-31T02:50:00Z"
   },
   {
     "kind": "audit",

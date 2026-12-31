@@ -282,6 +282,8 @@ export const MUTATION_ROWS = [
 
 export const UPSTREAM_ISSUE_URL = "https://github.com/anoma/anoma-app-sdk/issues/88";
 export const UPSTREAM_PR90_URL = "https://github.com/anoma/anoma-app-sdk/pull/90";
+export const UPSTREAM_FORK_COMMIT_URL = "https://github.com/boowenchen/anoma-app-sdk/commit/d598301";
+export const UPSTREAM_COMPARE_URL = "https://github.com/anoma/anoma-app-sdk/compare/main...boowenchen:fix/node-file-wasm-loader";
 
 export const NODE_WASM_PATCH_DIFF = `diff --git a/arm-bindings/bundled/index.ts b/arm-bindings/bundled/index.ts
 index 7da6618..30b2ba8 100644

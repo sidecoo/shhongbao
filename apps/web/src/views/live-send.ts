@@ -26,8 +26,15 @@ import {
   bindSampleHeroEvents,
   createInitialSampleHeroState,
   renderSampleHeroHtml,
+  type HeroAssetSymbol,
   type SampleHeroState,
 } from "./sample-hero.js";
+import {
+  bindMobileSplitPreviewEvents,
+  createInitialMobileSplitState,
+  renderMobileSplitPreviewHtml,
+  type MobileSplitState,
+} from "./mobile-split-preview.js";
 import {
   bindTrackChallengeEvents,
   createInitialTrackChallengeState,
@@ -109,6 +116,7 @@ export interface LiveSendState {
   cardVisualNonce: string;
   cardExportError: string | null;
   sampleHero: SampleHeroState;
+  mobileSplit: MobileSplitState;
   trackChallenge: TrackChallengeState;
   backupPassphrase: string;
   backupExportError: string | null;
@@ -151,6 +159,7 @@ export function createInitialLiveSendState(): LiveSendState {
     cardVisualNonce: randomVisualSealNonce(),
     cardExportError: null,
     sampleHero: createInitialSampleHeroState(),
+    mobileSplit: createInitialMobileSplitState(),
     trackChallenge: createInitialTrackChallengeState(),
     backupPassphrase: "",
     backupExportError: null,
@@ -273,6 +282,8 @@ export function renderLiveSendView(
 
   container.innerHTML = `
     ${renderSampleHeroHtml(state.sampleHero, locale, state.anonymityStats, { wasmReady: opts.wasmReady })}
+
+    ${renderMobileSplitPreviewHtml(state.mobileSplit, { asset: state.sampleHero.asset, theme: state.sampleHero.theme, locale })}
 
     ${renderTrackChallengeHtml(state.trackChallenge, locale)}
 
@@ -712,7 +723,37 @@ export function renderLiveSendView(
     }
   `;
 
-  bindSampleHeroEvents(container, state.sampleHero, onRerender, onOpenClaim);
+  const syncHeroAndSendAsset = (sym: HeroAssetSymbol) => {
+    state.sampleHero.asset = sym;
+    const nextTok = findBscAssetBySymbol(sym, state.assetsCatalog);
+    if (!nextTok) return;
+    state.tokenSymbol = nextTok.symbol;
+    state.tokenBalance = null;
+    const minUnit = minShareUnitsForAsset(nextTok);
+    state.minInput = formatUnits(minUnit, nextTok.decimals, { minFractionDigits: 0, maxFractionDigits: 4 });
+    if (nextTok.symbol === "XAUM") {
+      state.totalInput = "0.0005";
+    } else if (nextTok.symbol === "NVDAB") {
+      state.totalInput = "0.01";
+    } else if (nextTok.symbol === "XAN") {
+      state.totalInput = "20";
+    } else {
+      state.totalInput = "1.00";
+    }
+    if (activeWallet && state.connectedAddress) void refreshBalance(activeWallet, state.connectedAddress, nextTok);
+  };
+
+  bindSampleHeroEvents(container, state.sampleHero, onRerender, onOpenClaim, syncHeroAndSendAsset);
+  bindMobileSplitPreviewEvents(container, state.mobileSplit, {
+    asset: state.sampleHero.asset,
+    theme: state.sampleHero.theme,
+    locale,
+    onSelectAsset: sym => {
+      syncHeroAndSendAsset(sym);
+      onRerender();
+    },
+    onRerender,
+  });
   bindTrackChallengeEvents(container, state.trackChallenge, onRerender);
 
   // Dynamically check whether a live non-passphrase judge packet has already been fully claimed (P1-3)

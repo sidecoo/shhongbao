@@ -182,30 +182,42 @@ export function renderLiveClaimView(
     ${
       inspected
         ? `<section class="envelope-hero-card ${themeClass}" style="margin-bottom:1.35rem;" aria-labelledby="consumer-envelope-title">
+            <div class="envelope-flap-arch" aria-hidden="true"></div>
             <div class="envelope-hero-inner">
               <div class="envelope-hero-top">
-                <span class="demo-pill">${esc(inspected.decoded.distribution === "individual" ? "Personal 1-to-1 Gift" : `Group Lucky Packet · ${unclaimedCount}/${inspected.decoded.N} Available`)}</span>
+                <span class="demo-pill">${esc(unclaimedCount === 0 ? "All Shares Claimed on BSC Mainnet" : inspected.decoded.distribution === "individual" ? "Personal 1-to-1 Gift" : `Group Lucky Packet · ${unclaimedCount}/${inspected.decoded.N} Available`)}</span>
                 <span class="mono" style="font-size:0.78rem;opacity:0.9;">${esc(tokSymbol)} · AnomaPay BSC</span>
               </div>
               <h2 id="consumer-envelope-title" class="envelope-hero-greeting" style="margin-top:0.9rem;">
                 “${esc(inspected.decoded.message || "Shhongbao Private Red Packet")}”
               </h2>
-              <p class="envelope-hero-sub" style="margin-bottom:0.95rem;">
-                ${
-                  unclaimedCount > 0
-                    ? `Ready to claim ${sampleClaimShare ? `${esc(formatUnits(sampleClaimShare.amount, tokDecimals))} ${esc(tokSymbol)}` : esc(tokSymbol)} · 0 BNB gas · $0.00 shielded fee.`
-                    : "All shares in this red packet have already been claimed on BSC Mainnet."
-                }
-              </p>
+              ${
+                unclaimedCount > 0
+                  ? `<p class="envelope-hero-sub" style="margin-bottom:0.95rem;">
+                       Ready to claim ${sampleClaimShare ? `${esc(formatUnits(sampleClaimShare.amount, tokDecimals))} ${esc(tokSymbol)}` : esc(tokSymbol)} · 0 BNB gas · $0.00 shielded fee.
+                     </p>`
+                  : `<div class="hero-judge-exhausted-note" role="status" style="margin-bottom:0.95rem;">
+                       <strong>${esc(t(locale, "liveClaimAllClaimedTitle"))}</strong><br />
+                       <span>${esc(t(locale, "liveClaimAllClaimedBody"))}</span>
+                       <div class="btn-row" style="margin-top:0.55rem;">
+                         <a href="https://bscscan.com/address/${LIVE_BSC_PINS.protocolAdapter}" target="_blank" rel="noopener noreferrer" class="btn btn-sm hero-secondary-btn">Verify on BscScan ↗</a>
+                         <a href="#/evidence" class="btn btn-sm hero-secondary-btn">${esc(t(locale, "navEvidence"))} →</a>
+                       </div>
+                     </div>`
+              }
 
-              <label class="checkbox-row" style="background:rgba(255,255,255,0.12);border-color:rgba(247,220,155,0.35);color:#fffaf0;margin-bottom:0.9rem;" for="claim-use-passkey">
-                <input id="claim-use-passkey" type="checkbox" ${state.usePasskeyPrf ? "checked" : ""} />
-                <span style="font-size:0.83rem;">
-                  ${esc(t(locale, "liveClaimPasskeyToggle"))}
-                  ${storedPasskey ? `<br /><span class="mono" style="opacity:0.85;">Saved Passkey Pocket: ${esc(storedPasskey.payAddress.slice(0, 12))}…</span>` : ""}
-                  ${!passkeyAvailable ? `<br /><span style="opacity:0.8;">(Browser WebAuthn unavailable here — will automatically use instant local shielded pocket)</span>` : ""}
-                </span>
-              </label>
+              ${
+                unclaimedCount > 0
+                  ? `<label class="checkbox-row" style="background:rgba(255,255,255,0.12);border-color:rgba(247,220,155,0.35);color:#fffaf0;margin-bottom:0.9rem;" for="claim-use-passkey">
+                      <input id="claim-use-passkey" type="checkbox" ${state.usePasskeyPrf ? "checked" : ""} />
+                      <span style="font-size:0.83rem;">
+                        ${esc(t(locale, "liveClaimPasskeyToggle"))}
+                        ${storedPasskey ? `<br /><span class="mono" style="opacity:0.85;">Saved Passkey Pocket: ${esc(storedPasskey.payAddress.slice(0, 12))}…</span>` : ""}
+                        ${!passkeyAvailable ? `<br /><span style="opacity:0.8;">(Browser WebAuthn unavailable here — will automatically use instant local shielded pocket)</span>` : ""}
+                      </span>
+                    </label>`
+                  : ""
+              }
 
               ${state.passkeyStatusNote ? `<div class="notice notice-caution" style="margin-bottom:0.75rem;">${esc(state.passkeyStatusNote)}</div>` : ""}
               ${
@@ -223,18 +235,20 @@ export function renderLiveClaimView(
                 ${
                   unclaimedCount > 0
                     ? `<button type="button" id="live-big-open-btn" class="btn-gold-seal" ${state.busy ? "disabled" : ""}>
-                         ${state.busy ? "Opening…" : esc(t(locale, "liveClaimBigOpenBtn"))}
+                         <span class="wax-emblem" aria-hidden="true">開</span>
+                         <span>${state.busy ? "Opening…" : esc(t(locale, "liveClaimBigOpenBtn"))}</span>
                        </button>`
-                    : `<a href="#/send" class="btn-gold-seal" style="text-decoration:none;">Send Your Own Private Red Packet →</a>`
+                    : `<a href="#/send" class="btn-gold-seal" style="text-decoration:none;">${esc(t(locale, "liveClaimTryDemoBtn"))}</a>
+                       <a href="#/send#live-send-desk" class="btn btn-sm hero-secondary-btn">${esc(t(locale, "liveClaimSendOwnBtn"))}</a>`
                 }
                 ${
-                  passkeyAvailable && !storedPasskey
-                    ? `<button type="button" id="live-recover-passkey-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fffaf0;border-color:rgba(247,220,155,0.45);" ${state.busy ? "disabled" : ""}>
+                  unclaimedCount > 0 && passkeyAvailable && !storedPasskey
+                    ? `<button type="button" id="live-recover-passkey-btn" class="btn btn-sm hero-secondary-btn" ${state.busy ? "disabled" : ""}>
                          Recover Existing Passkey
                        </button>`
                     : ""
                 }
-                <button type="button" id="live-clear-inspected-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fffaf0;border-color:rgba(247,220,155,0.45);">
+                <button type="button" id="live-clear-inspected-btn" class="btn btn-sm hero-secondary-btn">
                   Open Another Link
                 </button>
               </div>

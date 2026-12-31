@@ -3,6 +3,8 @@ import {
   EVIDENCE_ENTRIES,
   MUTATION_ROWS,
   NODE_WASM_PATCH_DIFF,
+  UPSTREAM_COMPARE_URL,
+  UPSTREAM_FORK_COMMIT_URL,
   UPSTREAM_ISSUE_URL,
   UPSTREAM_PR90_URL,
 } from "../data/telemetry.js";
@@ -175,11 +177,13 @@ export function renderEvidenceView(container: HTMLElement): void {
           <section class="sheet" aria-labelledby="upstream-heading">
             <h3 id="upstream-heading">Upstream Contribution: <code>anoma-app-sdk#88</code> → Heliax <code>PR #90</code></h3>
             <p class="field-hint" style="margin-top:0;">
-              We filed <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">Issue #88</a> documenting Node.js <code>initSdk()</code> <code>file:</code> WASM loading and <code>examples/balance</code> v2 export gaps. On <strong>2026-12-22</strong>, Heliax engineer Harrison Mendonça (<code>euharrison</code>) replied on Issue #88 pointing to his newly opened <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer"><strong>PR #90</strong></a> (<code>docs: balance example on sdk v2</code>); Shhongbao adopted its Galileo v2 header contract (<code>x-discovery-key</code> + <code>401 → POST /add_key</code>). PR #90 did not yet patch <code>arm-bindings/bundled/index.ts</code>; our minimal upstream PR draft is ready in <code>docs/UPSTREAM-ANOMA-PR.md</code>.
+              We filed <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer">Issue #88</a> documenting Node.js <code>initSdk()</code> <code>file:</code> WASM loading and <code>examples/balance</code> v2 export gaps. On <strong>2026-12-22</strong>, Heliax engineer Harrison Mendonça (<code>euharrison</code>) replied on Issue #88 pointing to his newly opened <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer"><strong>PR #90</strong></a> (<code>docs: balance example on sdk v2</code>); Shhongbao adopted its Galileo v2 header contract (<code>x-discovery-key</code> + <code>401 → POST /add_key</code>). PR #90 did not yet patch <code>arm-bindings/bundled/index.ts</code>; on <strong>2026-12-31</strong> we verified external fork PR creation is restricted on <code>anoma/anoma-app-sdk</code> (<code>CreatePullRequest</code> permission denied) and posted both our clean fork patch (<a href="${esc(UPSTREAM_FORK_COMMIT_URL)}" target="_blank" rel="noopener noreferrer"><code>boowenchen/anoma-app-sdk@d598301</code></a>, <code>ahead_by: 1, behind_by: 0</code>) and <a href="${esc(UPSTREAM_COMPARE_URL)}" target="_blank" rel="noopener noreferrer">upstream compare diff</a> directly on Issue #88 &amp; PR #90.
             </p>
             <div class="btn-row" style="margin-bottom:0.85rem;">
               <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">GitHub Issue #88 ↗</a>
               <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-ink btn-sm">Heliax PR #90 ↗</a>
+              <a href="${esc(UPSTREAM_FORK_COMMIT_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Patch @d598301 ↗</a>
+              <a href="${esc(UPSTREAM_COMPARE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Compare Diff ↗</a>
               <span class="badge badge-hidden">✓ Adopted in v6</span>
             </div>
             <pre class="code-block" aria-label="Unified diff of 0001-arm-bindings-node-file-url.patch"><code>${renderDiffHtml(NODE_WASM_PATCH_DIFF)}</code></pre>

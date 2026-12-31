@@ -7,13 +7,82 @@ import {
   type EnvelopeTheme,
 } from "@anomapay/core";
 import { JUDGE_LIVE_PACKET, hasLiveJudgePacket } from "../data/judge-packet.js";
-import { UPSTREAM_ISSUE_URL, UPSTREAM_PR90_URL } from "../data/telemetry.js";
+import { UPSTREAM_COMPARE_URL, UPSTREAM_FORK_COMMIT_URL, UPSTREAM_ISSUE_URL, UPSTREAM_PR90_URL } from "../data/telemetry.js";
 import { t, type Locale } from "../i18n/index.js";
 import { announce, esc } from "../ui-helpers.js";
+
+export type HeroAssetSymbol = "USDT" | "XAUM" | "NVDAB" | "XAN";
+
+export interface HeroAssetPreset {
+  readonly symbol: HeroAssetSymbol;
+  readonly perShare: string;
+  readonly approxUsd: string;
+  readonly unwrapFeeLabel: string;
+  readonly labelEn: string;
+  readonly labelZh: string;
+  readonly categoryEn: string;
+  readonly categoryZh: string;
+  readonly badgeEn: string;
+  readonly badgeZh: string;
+}
+
+export const HERO_ASSET_PRESETS: Record<HeroAssetSymbol, HeroAssetPreset> = {
+  USDT: {
+    symbol: "USDT",
+    perShare: "1.00",
+    approxUsd: "~$1.00",
+    unwrapFeeLabel: "~0.014 USDT",
+    labelEn: "USDT Cash",
+    labelZh: "USDT 現金",
+    categoryEn: "Digital Cash",
+    categoryZh: "穩定幣現金",
+    badgeEn: "CASH · 18d",
+    badgeZh: "現金 · 18位",
+  },
+  XAUM: {
+    symbol: "XAUM",
+    perShare: "0.0005",
+    approxUsd: "~$1.78 gold",
+    unwrapFeeLabel: "~0.000004 XAUM",
+    labelEn: "XAUM Gold",
+    labelZh: "XAUM 黃金",
+    categoryEn: "Matrixdock Physical Gold",
+    categoryZh: "Matrixdock 實體黃金",
+    badgeEn: "GOLD · 18d",
+    badgeZh: "黃金 · 18位",
+  },
+  NVDAB: {
+    symbol: "NVDAB",
+    perShare: "0.01",
+    approxUsd: "Tokenized NVDA",
+    unwrapFeeLabel: "~0.0001 NVDAB",
+    labelEn: "NVDAB Stock",
+    labelZh: "NVDAB 美股",
+    categoryEn: "Tokenized NVIDIA Stock",
+    categoryZh: "代幣化 NVIDIA 美股",
+    badgeEn: "US STOCK · 18d",
+    badgeZh: "美股 · 18位",
+  },
+  XAN: {
+    symbol: "XAN",
+    perShare: "20",
+    approxUsd: "Anoma Native",
+    unwrapFeeLabel: "~2.1 XAN",
+    labelEn: "XAN Anoma",
+    labelZh: "XAN 原生幣",
+    categoryEn: "Anoma Native Token",
+    categoryZh: "Anoma 官方原生幣",
+    badgeEn: "ANOMA · 18d",
+    badgeZh: "ANOMA · 18位",
+  },
+};
+
+export const HERO_ASSET_ORDER: readonly HeroAssetSymbol[] = ["USDT", "XAUM", "NVDAB", "XAN"];
 
 export interface SampleHeroState {
   step: "sealed" | "opened" | "claimed";
   theme: EnvelopeTheme;
+  asset: HeroAssetSymbol;
   demoClaimMode: "shielded" | "unwrap";
   showProverNote: boolean;
   claimedShareIndex: number;
@@ -26,6 +95,7 @@ export function createInitialSampleHeroState(): SampleHeroState {
   return {
     step: "sealed",
     theme: "lunar",
+    asset: "USDT",
     demoClaimMode: "shielded",
     showProverNote: false,
     claimedShareIndex: 0,
@@ -67,17 +137,24 @@ export const VERIFIED_MAINNET_PROOFS = [
   },
 ] as const;
 
-const SAMPLE_SHARES = [
-  { index: 0, amount: "1.00", claimedByDemo: false },
-  { index: 1, amount: "1.00", claimedByDemo: false },
-  { index: 2, amount: "1.00", claimedByDemo: true },
-  { index: 3, amount: "1.00", claimedByDemo: false },
+const SAMPLE_SHARE_SLOTS = [
+  { index: 0, claimedByDemo: false },
+  { index: 1, claimedByDemo: false },
+  { index: 2, claimedByDemo: true },
+  { index: 3, claimedByDemo: false },
 ] as const;
 
-function greetingForTheme(theme: EnvelopeTheme, locale: Locale): string {
+export function greetingForTheme(theme: EnvelopeTheme, locale: Locale): string {
   if (theme === "wedding") return t(locale, "heroSampleGreetingWedding");
   if (theme === "team") return t(locale, "heroSampleGreetingTeam");
   return t(locale, "heroSampleGreeting");
+}
+
+function assetButtonLabel(sym: HeroAssetSymbol, locale: Locale): string {
+  if (sym === "XAUM") return t(locale, "heroAssetXaum");
+  if (sym === "NVDAB") return t(locale, "heroAssetNvdab");
+  if (sym === "XAN") return t(locale, "heroAssetXan");
+  return t(locale, "heroAssetUsdt");
 }
 
 export function renderSampleHeroHtml(
@@ -86,10 +163,11 @@ export function renderSampleHeroHtml(
   anonymityStats: AnonymityStatsSnapshot,
   opts: { wasmReady?: boolean; onJudgeLive?: boolean } = {},
 ): string {
-  const sampleWei = parseUnits("1.00", LIVE_DECIMALS) ?? 10n ** 18n;
+  const preset = HERO_ASSET_PRESETS[state.asset] ?? HERO_ASSET_PRESETS.USDT;
+  const sampleWei = parseUnits(preset.perShare, LIVE_DECIMALS) ?? 10n ** 18n;
   const guidance = evaluatePreClaimPrivacyGuidance({
     amountWei: sampleWei,
-    tokenSymbol: "USDT",
+    tokenSymbol: preset.symbol,
     mode: state.demoClaimMode,
     stats: anonymityStats,
     minutesSincePacketCreated: 5,
@@ -97,39 +175,67 @@ export function renderSampleHeroHtml(
   const liveJudgeAvailable = hasLiveJudgePacket(JUDGE_LIVE_PACKET) && !state.judgeAllClaimed;
   const judgeExhausted = hasLiveJudgePacket(JUDGE_LIVE_PACKET) && state.judgeAllClaimed;
   const themeClass = `theme-${state.theme}`;
+  const categoryLabel = locale === "zh-TW" ? preset.categoryZh : preset.categoryEn;
+
+  const assetBar = (darkSurface: boolean) => `
+    <div class="hero-asset-bar ${darkSurface ? "on-dark" : "on-light"}" role="group" aria-label="${esc(t(locale, "heroAssetLabel"))}">
+      ${HERO_ASSET_ORDER.map(sym => {
+        const active = sym === state.asset;
+        return `<button type="button" class="hero-asset-chip ${active ? "is-active" : ""}" data-hero-asset="${sym}" aria-pressed="${active}">
+          ${esc(assetButtonLabel(sym, locale))}
+        </button>`;
+      }).join("")}
+    </div>
+  `;
 
   const themeTabs = `
     <div class="envelope-theme-tabs" role="group" aria-label="${esc(t(locale, "liveThemeLabel"))}">
-      <button type="button" class="theme-chip ${state.theme === "lunar" ? "is-active" : ""}" data-hero-theme="lunar">${esc(t(locale, "heroThemeLunar"))}</button>
-      <button type="button" class="theme-chip ${state.theme === "wedding" ? "is-active" : ""}" data-hero-theme="wedding">${esc(t(locale, "heroThemeWedding"))}</button>
-      <button type="button" class="theme-chip ${state.theme === "team" ? "is-active" : ""}" data-hero-theme="team">${esc(t(locale, "heroThemeTeam"))}</button>
+      <button type="button" class="theme-chip ${state.theme === "lunar" ? "is-active" : ""}" data-hero-theme="lunar" aria-pressed="${state.theme === "lunar"}">${esc(t(locale, "heroThemeLunar"))}</button>
+      <button type="button" class="theme-chip ${state.theme === "wedding" ? "is-active" : ""}" data-hero-theme="wedding" aria-pressed="${state.theme === "wedding"}">${esc(t(locale, "heroThemeWedding"))}</button>
+      <button type="button" class="theme-chip ${state.theme === "team" ? "is-active" : ""}" data-hero-theme="team" aria-pressed="${state.theme === "team"}">${esc(t(locale, "heroThemeTeam"))}</button>
     </div>
   `;
 
   const envelopeBody =
     state.step === "sealed"
       ? `
+        <div class="envelope-flap-arch" aria-hidden="true"></div>
         <div class="envelope-hero-inner">
           <div class="envelope-hero-top">
             <span class="demo-pill">${esc(liveJudgeAvailable ? t(locale, "heroJudgeLiveBadge") : judgeExhausted ? t(locale, "heroJudgeClaimedBadge") : t(locale, "heroDemoBadge"))}</span>
-            <span class="mono" style="font-size:0.74rem;opacity:0.88;">${liveJudgeAvailable ? esc(`${JUDGE_LIVE_PACKET.shareCount} × ${JUDGE_LIVE_PACKET.perShareDisplay} · $0 Gas`) : "USDT · XAUM · NVDAB · $0 Gas"}</span>
+            <span class="mono hero-asset-meta">${liveJudgeAvailable ? esc(`${JUDGE_LIVE_PACKET.shareCount} × ${JUDGE_LIVE_PACKET.perShareDisplay} · $0 Gas`) : esc(`${preset.perShare} ${preset.symbol} · ${preset.approxUsd} · $0 Gas`)}</span>
           </div>
+          ${assetBar(true)}
           ${themeTabs}
+          ${
+            judgeExhausted
+              ? `<div class="hero-judge-exhausted-note" role="status">
+                   <span>${esc(t(locale, "heroJudgeClaimedBanner"))}</span>
+                   ${
+                     JUDGE_LIVE_PACKET.splitTxHash
+                       ? ` <a href="${LIVE_BSC_PINS.explorerTxPrefix}${esc(JUDGE_LIVE_PACKET.splitTxHash)}" target="_blank" rel="noopener noreferrer" class="mono" style="color:#f7e5b4;">BscScan ↗</a>`
+                       : ""
+                   }
+                 </div>`
+              : ""
+          }
           <p class="envelope-hero-greeting">“${esc(greetingForTheme(state.theme, locale))}”</p>
-          <p class="envelope-hero-sub">${esc(t(locale, "heroSampleSub"))}</p>
-          <div class="envelope-seal-row" style="flex-wrap:wrap;">
+          <p class="envelope-hero-sub">${esc(t(locale, "heroSampleSub", { amount: preset.perShare, symbol: preset.symbol, category: categoryLabel }))}</p>
+          <div class="envelope-seal-row">
             ${
               liveJudgeAvailable
                 ? `<button type="button" id="hero-judge-live-btn" class="btn-gold-seal">
-                     ${esc(t(locale, "heroJudgeOpenBtn"))}
+                     <span class="wax-emblem" aria-hidden="true">福</span>
+                     <span>${esc(t(locale, "heroJudgeOpenBtn"))}</span>
                    </button>
-                   <button type="button" id="sample-open-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fffaf0;border-color:rgba(247,220,155,0.5);">
+                   <button type="button" id="sample-open-btn" class="btn btn-sm hero-secondary-btn">
                      ${esc(t(locale, "heroOpenBtn"))}
                    </button>`
                 : `<button type="button" id="sample-open-btn" class="btn-gold-seal">
-                     ${esc(t(locale, "heroOpenBtn"))}
+                     <span class="wax-emblem" aria-hidden="true">開</span>
+                     <span>${esc(t(locale, "heroOpenBtn"))}</span>
                    </button>
-                   <a href="#/claim" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fffaf0;border-color:rgba(247,220,155,0.5);">
+                   <a href="#/claim" class="btn btn-sm hero-secondary-btn">
                      ${esc(t(locale, "heroHaveLinkBtn"))}
                    </a>`
             }
@@ -144,14 +250,15 @@ export function renderSampleHeroHtml(
               <span class="badge badge-caution">${esc(t(locale, "heroDemoBadge"))}</span>
               <button type="button" id="sample-reset-btn" class="btn btn-sm">${esc(t(locale, "heroReplayBtn"))}</button>
             </div>
-            <h2 style="margin:0.55rem 0 0.25rem;font-size:1.18rem;">${esc(t(locale, "heroOpenedTitle"))}</h2>
-            <p class="field-hint" style="margin:0 0 0.7rem;">${esc(t(locale, "heroOpenedLead"))}</p>
+            ${assetBar(false)}
+            <h2 style="margin:0.55rem 0 0.25rem;font-size:1.18rem;">${esc(t(locale, "heroOpenedTitle", { symbol: preset.symbol }))}</h2>
+            <p class="field-hint" style="margin:0 0 0.7rem;">${esc(t(locale, "heroOpenedLead", { amount: preset.perShare, symbol: preset.symbol }))}</p>
 
             <div class="sample-share-grid">
-              ${SAMPLE_SHARES.map(
+              ${SAMPLE_SHARE_SLOTS.map(
                 s => `
                   <div class="sample-share-tile ${s.claimedByDemo ? "is-taken" : s.index === state.claimedShareIndex ? "is-selected" : ""}">
-                    <span class="mono" style="font-weight:700;">#${s.index + 1} · ${s.amount} USDT</span>
+                    <span class="mono" style="font-weight:700;">#${s.index + 1} · ${esc(preset.perShare)} ${esc(preset.symbol)}</span>
                     <span class="field-hint">${esc(s.claimedByDemo ? t(locale, "heroShareTaken") : t(locale, "heroShareReady"))}</span>
                   </div>
                 `,
@@ -159,10 +266,10 @@ export function renderSampleHeroHtml(
             </div>
 
             <div class="btn-row" style="margin:0.75rem 0 0.55rem;">
-              <button type="button" class="btn btn-sm sample-mode-btn ${state.demoClaimMode === "shielded" ? "btn-primary" : ""}" data-demo-mode="shielded">
+              <button type="button" class="btn btn-sm sample-mode-btn ${state.demoClaimMode === "shielded" ? "btn-primary" : ""}" data-demo-mode="shielded" aria-pressed="${state.demoClaimMode === "shielded"}">
                 ${esc(t(locale, "heroModeShielded"))}
               </button>
-              <button type="button" class="btn btn-sm sample-mode-btn ${state.demoClaimMode === "unwrap" ? "btn-primary" : ""}" data-demo-mode="unwrap">
+              <button type="button" class="btn btn-sm sample-mode-btn ${state.demoClaimMode === "unwrap" ? "btn-primary" : ""}" data-demo-mode="unwrap" aria-pressed="${state.demoClaimMode === "unwrap"}">
                 ${esc(t(locale, "heroModeUnwrap"))}
               </button>
               <button type="button" id="sample-prover-toggle" class="btn btn-sm ${state.showProverNote ? "btn-ink" : ""}" aria-pressed="${state.showProverNote}">
@@ -184,41 +291,41 @@ export function renderSampleHeroHtml(
             }
 
             <div class="btn-row">
-              <button type="button" id="sample-claim-btn" class="btn btn-primary">
+              <button type="button" id="sample-claim-btn" class="btn btn-primary hero-cta-mobile-full">
                 ${esc(
                   state.demoClaimMode === "shielded"
-                    ? t(locale, "heroClaimShieldedBtn")
+                    ? t(locale, "heroClaimShieldedBtn", { amount: preset.perShare, symbol: preset.symbol })
                     : t(locale, "heroClaimUnwrapBtn"),
                 )}
               </button>
-              <a href="#live-send-desk" class="btn btn-sm">${esc(t(locale, "heroJumpSendBtn"))}</a>
+              <a href="#live-send-desk" class="btn btn-sm hero-jump-asset-btn" data-jump-asset="${preset.symbol}">${esc(t(locale, "heroJumpSendBtn", { symbol: preset.symbol }))}</a>
             </div>
           </div>
         `
         : `
-          <div class="envelope-opened-body">
+          <div class="envelope-opened-body envelope-claimed-celebration">
             <div class="envelope-hero-top" style="color:var(--ink);">
-              <span class="badge badge-hidden">${esc(t(locale, "heroClaimedBadge"))}</span>
+              <span class="badge badge-hidden">✓ ${esc(t(locale, "heroClaimedBadge"))} · ${esc(preset.symbol)}</span>
               <button type="button" id="sample-reset-btn" class="btn btn-sm">${esc(t(locale, "heroReplayBtn"))}</button>
             </div>
             <h2 style="margin:0.55rem 0 0.3rem;font-size:1.22rem;color:var(--emerald);">
               ${esc(
                 state.demoClaimMode === "shielded"
-                  ? t(locale, "heroClaimedShieldedTitle")
+                  ? t(locale, "heroClaimedShieldedTitle", { amount: preset.perShare, symbol: preset.symbol })
                   : t(locale, "heroClaimedUnwrapTitle"),
               )}
             </h2>
             <p style="margin:0 0 0.7rem;font-size:0.88rem;color:var(--ink-2);">
               ${esc(
                 state.demoClaimMode === "shielded"
-                  ? t(locale, "heroClaimedShieldedBody")
-                  : t(locale, "heroClaimedUnwrapBody"),
+                  ? t(locale, "heroClaimedShieldedBody", { symbol: preset.symbol })
+                  : t(locale, "heroClaimedUnwrapBody", { fee: preset.unwrapFeeLabel }),
               )}
             </p>
             <div class="sample-result-chips">
               <div class="sheet-inset">
                 <div class="stat-label">${esc(t(locale, "heroChipFeeLabel"))}</div>
-                <div class="mono" style="font-weight:700;color:${state.demoClaimMode === "shielded" ? "var(--emerald)" : "var(--ink)"};">${state.demoClaimMode === "shielded" ? "$0.00" : "~0.014 USDT"}</div>
+                <div class="mono" style="font-weight:700;color:${state.demoClaimMode === "shielded" ? "var(--emerald)" : "var(--ink)"};">${state.demoClaimMode === "shielded" ? "$0.00" : esc(preset.unwrapFeeLabel)}</div>
               </div>
               <div class="sheet-inset">
                 <div class="stat-label">${esc(t(locale, "heroChipGasLabel"))}</div>
@@ -230,8 +337,8 @@ export function renderSampleHeroHtml(
               </div>
             </div>
             <div class="btn-row" style="margin-top:0.85rem;">
-              <a href="#live-send-desk" class="btn btn-primary btn-sm">${esc(t(locale, "heroJumpSendBtn"))}</a>
-              <a href="#/visibility" class="btn btn-sm">${esc(t(locale, "navVisibility"))} →</a>
+              <a href="#live-send-desk" class="btn btn-primary btn-sm hero-jump-asset-btn" data-jump-asset="${preset.symbol}">${esc(t(locale, "heroJumpSendBtn", { symbol: preset.symbol }))}</a>
+              <a href="#mobile-split-preview" class="btn btn-sm">${esc(t(locale, "splitTabSender").replace(/^1\.\s*/, ""))} ↔ ${esc(t(locale, "splitTabRecipient").replace(/^2\.\s*/, ""))}</a>
               <a href="#/evidence" class="btn btn-sm">${esc(t(locale, "navEvidence"))} →</a>
             </div>
           </div>
@@ -308,6 +415,8 @@ export function renderSampleHeroHtml(
                 <div class="btn-row">
                   <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Upstream Issue #88 ↗</a>
                   <a href="${esc(UPSTREAM_PR90_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Heliax PR #90 ↗</a>
+                  <a href="${esc(UPSTREAM_FORK_COMMIT_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Patch @d598301 ↗</a>
+                  <a href="${esc(UPSTREAM_COMPARE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Compare Diff ↗</a>
                   <a href="#/evidence" class="btn btn-sm">${esc(t(locale, "navEvidence"))} →</a>
                 </div>
               </div>
@@ -324,13 +433,35 @@ export function bindSampleHeroEvents(
   state: SampleHeroState,
   onRerender: () => void,
   onOpenJudgeLive?: (fragment: string) => void,
+  onSelectAsset?: (symbol: HeroAssetSymbol) => void,
 ): void {
+  container.querySelectorAll<HTMLButtonElement>("[data-hero-asset]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const sym = btn.dataset.heroAsset as HeroAssetSymbol | undefined;
+      if (sym && sym in HERO_ASSET_PRESETS) {
+        state.asset = sym;
+        onSelectAsset?.(sym);
+        announce(`Switched red packet preview asset to ${sym}.`);
+        onRerender();
+      }
+    });
+  });
+
   container.querySelectorAll<HTMLButtonElement>("[data-hero-theme]").forEach(btn => {
     btn.addEventListener("click", () => {
       const th = btn.dataset.heroTheme;
       if (th === "lunar" || th === "wedding" || th === "team") {
         state.theme = th;
         onRerender();
+      }
+    });
+  });
+
+  container.querySelectorAll<HTMLAnchorElement>(".hero-jump-asset-btn").forEach(link => {
+    link.addEventListener("click", () => {
+      const sym = link.dataset.jumpAsset as HeroAssetSymbol | undefined;
+      if (sym && sym in HERO_ASSET_PRESETS) {
+        onSelectAsset?.(sym);
       }
     });
   });
@@ -343,13 +474,13 @@ export function bindSampleHeroEvents(
 
   container.querySelector("#sample-open-btn")?.addEventListener("click", () => {
     state.step = "opened";
-    announce("Opened sample shielded red packet. Compare Shielded vs Public 0x cash-out.");
+    announce(`Opened sample shielded ${state.asset} red packet. Compare Shielded vs Public 0x cash-out.`);
     onRerender();
   });
 
   container.querySelector("#sample-claim-btn")?.addEventListener("click", () => {
     state.step = "claimed";
-    announce("Sample red packet share claimed in interactive preview.");
+    announce(`Sample ${state.asset} red packet share claimed in interactive preview.`);
     onRerender();
   });
 

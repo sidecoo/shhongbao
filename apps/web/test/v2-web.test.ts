@@ -39,6 +39,8 @@ import {
 } from "../src/live/passkey.js";
 import { classifyBscReceiptPrivacy } from "../src/live/tx-inspector.js";
 import { renderOfflineRedPacketSvg } from "../src/live/share-card.js";
+import { encodeQrMatrix, formatInfoBitsM, renderOfflineQrSvg, rsComputeRemainder } from "../src/live/qr.js";
+import { createInitialMobileSplitState, renderMobileSplitPreviewHtml } from "../src/views/mobile-split-preview.js";
 import { extractCompactFromInput } from "../src/views/live-claim.js";
 import { parseBatchCsv } from "../src/views/live-send.js";
 import { createInitialVisibilityState } from "../src/views/visibility.js";
@@ -991,5 +993,114 @@ describe("v6.1 P0/P1 regressions: regift recovery lock, Passkey memory-only seed
     expect(exhaustedHero).not.toContain("Claim Real Mainnet USDT");
     expect(exhaustedHero).toContain("Open Red Packet");
     expect(exhaustedHero).toContain("Happy Year of the Goat (2027)");
+  });
+});
+
+describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher & Dual-Phone Split-View Preview", () => {
+  it("encodes https://shhongbao.sidecoo.com into a valid ISO/IEC 18004 Version 3 ECC-M QR matrix with exact finder/timing/alignment/format patterns", () => {
+    // ISO/IEC 18004 Annex C Table C.1 known format strings for ECC Level M (0b00)
+    expect(formatInfoBitsM(0)).toBe(0x5412);
+    expect(formatInfoBitsM(1)).toBe(0x5125);
+
+    // Reed-Solomon check: appending remainder to data polynomial yields all-zero remainder
+    const sampleData = new Uint8Array([0x40, 0x1d, 0x68, 0x74, 0x74, 0x70, 0x73, 0x3a, 0x2f, 0x2f]);
+    const ec = rsComputeRemainder(sampleData, 10);
+    const full = new Uint8Array(sampleData.length + ec.length);
+    full.set(sampleData, 0);
+    full.set(ec, sampleData.length);
+    const syndrome = rsComputeRemainder(full, 10);
+    expect(Array.from(syndrome).every(b => b === 0)).toBe(true);
+
+    const qr = encodeQrMatrix("https://shhongbao.sidecoo.com");
+    expect(qr.version).toBe(3);
+    expect(qr.size).toBe(29);
+    expect(qr.modules).toHaveLength(29);
+
+    // 7x7 finder center & outer ring checks at all 3 corners
+    for (const [r0, c0] of [[0, 0], [0, 22], [22, 0]] as const) {
+      expect(qr.modules[r0]![c0]).toBe(true);
+      expect(qr.modules[r0 + 3]![c0 + 3]).toBe(true);
+      expect(qr.modules[r0 + 1]![c0 + 1]).toBe(false);
+    }
+    // Timing pattern alternating on row 6 & col 6
+    for (let i = 8; i < 21; i++) {
+      expect(qr.modules[6]![i]).toBe(i % 2 === 0);
+      expect(qr.modules[i]![6]).toBe(i % 2 === 0);
+    }
+    // Mandatory dark module at (size - 8, 8)
+    expect(qr.modules[21]![8]).toBe(true);
+    // Version 3 alignment pattern centered at (22, 22)
+    expect(qr.modules[22]![22]).toBe(true);
+    expect(qr.modules[21]![21]).toBe(false);
+    expect(qr.modules[20]![20]).toBe(true);
+
+    // Both BCH(15,5) format bit copies match formatInfoBitsM(qr.mask)
+    const fmt = formatInfoBitsM(qr.mask);
+    expect(qr.modules[0]![8]).toBe(((fmt >>> 0) & 1) !== 0);
+    expect(qr.modules[8]![28]).toBe(((fmt >>> 0) & 1) !== 0);
+    expect(qr.modules[8]![0]).toBe(((fmt >>> 14) & 1) !== 0);
+    expect(qr.modules[28]![8]).toBe(((fmt >>> 14) & 1) !== 0);
+
+    // Offline standalone QR SVG has zero external URLs or scripts
+    const qrSvg = renderOfflineQrSvg("https://shhongbao.sidecoo.com", { size: 164 });
+    expect(qrSvg.startsWith("<svg ")).toBe(true);
+    expect(qrSvg.endsWith("</svg>")).toBe(true);
+    expect(qrSvg.replace('xmlns="http://www.w3.org/2000/svg"', "")).not.toMatch(/https?:\/\//i);
+    expect(qrSvg).toContain('role="img"');
+  });
+
+  it("switches Hero multi-asset preview seamlessly across USDT, XAUM Gold, NVDAB Stock & XAN in both EN and zh-TW", () => {
+    const snap = buildFallbackAnonymitySnapshot();
+    const xaumSealed = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), asset: "XAUM", step: "sealed" },
+      "en",
+      snap,
+    );
+    expect(xaumSealed).toContain("0.0005 XAUM");
+    expect(xaumSealed).toContain("XAUM Gold");
+    expect(xaumSealed).toContain("NVDAB Stock");
+    expect(xaumSealed).toContain("XAN Anoma");
+
+    const nvdabOpenedZh = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), asset: "NVDAB", step: "opened" },
+      "zh-TW",
+      snap,
+    );
+    expect(nvdabOpenedZh).toContain("0.01 NVDAB");
+    expect(nvdabOpenedZh).toContain("NVDAB 美股");
+    expect(nvdabOpenedZh).toContain("私密領取 0.01 NVDAB");
+
+    const xanClaimed = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), asset: "XAN", step: "claimed", demoClaimMode: "shielded" },
+      "en",
+      snap,
+    );
+    expect(xanClaimed).toContain("You Received 20 XAN Privately!");
+  });
+
+  it("renders accessible Dual-Phone Mobile Split-View Preview across all 5 stages with 2027 Share Card + QR", () => {
+    const base = createInitialMobileSplitState();
+    const composeHtml = renderMobileSplitPreviewHtml(base, { asset: "XAUM", theme: "lunar", locale: "en" });
+    expect(composeHtml).toContain('role="tablist"');
+    expect(composeHtml).toContain('role="tab"');
+    expect(composeHtml).toContain('role="tabpanel"');
+    expect(composeHtml).toContain("0.0005 XAUM");
+    expect(composeHtml).toContain("Download 2027 PNG Card");
+    expect(composeHtml).toContain("Download Offline QR (SVG)");
+    // Play/Pause button toggles label so it must NOT carry aria-pressed (WCAG / motion guidance)
+    expect(composeHtml).not.toMatch(/id="split-autoplay-btn"[^>]*aria-pressed/);
+
+    const claimedHtml = renderMobileSplitPreviewHtml(
+      { ...base, stage: "claimed", activeMobilePane: "recipient" },
+      { asset: "NVDAB", theme: "lunar", locale: "zh-TW" },
+    );
+    expect(claimedHtml).toContain("已私密領到 0.01 NVDAB！");
+    expect(claimedHtml).toContain("池內 $0.00 接力再發一包");
+
+    const regiftedHtml = renderMobileSplitPreviewHtml(
+      { ...base, stage: "regifted", activeMobilePane: "recipient" },
+      { asset: "USDT", theme: "lunar", locale: "en" },
+    );
+    expect(regiftedHtml).toContain("Re-Gifted Inside Shielded Pool!");
   });
 });
