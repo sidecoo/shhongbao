@@ -52,7 +52,7 @@ export const zhTW: Messages = {
   heroOpenBtn: "拆紅包體驗",
   heroJudgeOpenBtn: "立即領取真實主網 USDT（免 Gas）",
   heroHaveLinkBtn: "已有 #v2. / #v2p. 紅包連結？立即拆封 →",
-  heroSampleFoot: "互動體驗不彈錢包、不花真實資金；右側即為 6 筆可獨立查證的 BSC 主網真實結算交易。",
+  heroSampleFoot: "互動體驗不彈錢包、不花真實資金；右側即為 15 筆跨 USDT、XAN 與 XAUM 黃金的可查證 BSC 主網隱私結算。",
   heroWasmWarming: "背景靜默載入 AnomaPay 加密核心中…",
   heroOpenedTitle: "紅包已拆開（4 份 {symbol} 隱私份額）",
   heroOpenedLead: "即時切換收款人領取第 #1 份（{amount} {symbol}）的方式，親眼對比 BscScan 上揭露的資訊差異：",
@@ -125,7 +125,8 @@ export const zhTW: Messages = {
   heroComparePrivate3: "0 BNB Gas · $0.00 池內領取 · 支援 35 種官方資產",
   heroCompareProverNote:
     "誠實邊界揭露：委外證明期間 AnomaPay Prover 會接觸證明 witness（但無權限私鑰，無法盜領資金）；Permit2 入池總額與選用之公開 0x 提領在 BSC 上仍為公開轉帳。",
-  heroProofsTitle: "6 筆已驗證 BSC 主網真實交易（零自訂合約）",
+  heroProofsTitle: "15 筆已驗證 BSC 主網隱私結算（3 種實鏈資產：USDT · XAN · XAUM）",
+  heroFlowsSub: "4 組獨立主網驗證流（2026-12-31 · 13 筆交易 · B→C 池內接力零公開出金）",
   heroTechSummary: "技術細節與主網契約（ProtocolAdapter v2.0.2 · Galileo v2 PR #90 · 持久連續游標）",
   heroShareReady: "可領取",
   heroShareTaken: "已領取",
@@ -140,8 +141,11 @@ export const zhTW: Messages = {
   trackBtn3: "3. 追溯領取人 BNB 燃料來源",
   trackInspectorLabel: "鑑定任意 BSC 主網交易雜湊（即時查主網 RPC）",
   trackInspectorBtn: "開始隱私鑑定",
-  trackPresetShielded: "我方隱私領取 (0xfd9af1c3…)",
-  trackPresetWrap: "我方 Permit2 入池 (0x6d7ffe56…)",
+  trackPresetShielded: "隱私領取 (0xfd9af1c3…)",
+  trackPresetRegift: "$0 B→C 池內接力 (0xf70cf3a1…)",
+  trackPresetXan: "20 XAN 領取 (0x9c140db1…)",
+  trackPresetXaum: "XAUM 黃金領取 (0x65a1a233…)",
+  trackPresetWrap: "Permit2 入池 (0x6d7ffe56…)",
   trackPresetPublic: "公開紅包對照組 #1 (0xd4134049…)",
 
   // Live Send Desk

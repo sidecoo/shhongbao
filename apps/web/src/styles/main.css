@@ -1343,10 +1343,28 @@ textarea {
   font-size: 0.76rem;
 }
 
+.proof-pill-item.is-featured {
+  border-color: rgba(15, 118, 110, 0.35);
+  background: rgba(15, 118, 110, 0.05);
+}
+
 .proof-pill-step {
   font-weight: 650;
   color: var(--ink);
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.proof-pill-tag {
+  font-size: 0.68rem;
+  font-weight: 650;
+  padding: 0.08rem 0.34rem;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.12);
+  color: var(--emerald);
 }
 
 .proof-pill-links {

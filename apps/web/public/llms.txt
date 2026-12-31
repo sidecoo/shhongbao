@@ -34,7 +34,27 @@
 - Supports v2 legacy USDT/USDC bodies and v3 extended bodies (35 official BSC tokens, 3 envelope themes `lunar|wedding|team`, and `individual|group` distribution flags).
 - Security invariant: The URL `#fragment` is NEVER sent in HTTP requests. Strip `#fragment` before logging or calling remote APIs.
 
-## 3. Verified BSC Mainnet Settlement Proofs (2026-12-19, verifiable via `npm run proof`)
+## 3. Verified BSC Mainnet Settlement Proofs (15 ProtocolAdapter Settlements + 4 Permit2 Approvals, verifiable via `npm run proof`)
+### 2026-12-31 Separated Multi-Asset & In-Pool Relay Flows (4/4 Flows, 13 Txs, 3 Assets: USDT, XAN, XAUM)
+- Flow A (Judge 1->8 USDT Year-of-the-Goat, 0.85 USDT, 8 x 0.10 USDT Tier-16, #v2p. kept off git):
+  - Approve: `0x12128996f810d0c918fe777d290fe70f6a357a4c39f1dddd7e7cdeedbbda6e56` (blk 142532881)
+  - Wrap ($0 fee): `0xb9e5be3ea9bec813ef1e160f2c9583e72b8fd56a5052f385651498b0cdd278bf` (blk 142532916)
+  - Split 1->8 Tier-16 (0 exposed): `0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b` (blk 142532997)
+- Flow B (Full In-Pool B->C Re-Gift Relay, 0.20 USDT, 0 public unwraps):
+  - Approve: `0xa7e4c9c06bb6f2571528bd9fb13f2ecbe9876c10373d3c381932fbcc0a4ceb02` (blk 142533299)
+  - Wrap ($0 fee): `0x82043f8ceb546f53273b7d079057a79712167db4050eb230bdbe567b71d9eaab` (blk 142533328)
+  - Shielded Claim B ($0 fee): `0x211761f3dda37907453505c0f10f5fa0d7482efcef627cd80d8f6a50377302a5` (blk 142533373)
+  - Shielded Re-Gift B->C ($0 fee, 0 public unwraps): `0xf70cf3a1d8fa193b21e4af656204b002352fea94b411870f6205995b1f230b16` (blk 142533406)
+- Flow C (Non-USDT Native Anoma XAN, 20 XAN):
+  - Approve: `0x25b7459aa2ce519b1e994223bf63c54cee751bda19e17782a83db58e0ae39f67` (blk 142533424)
+  - Wrap ($0 fee): `0x617621d6790a991603bc4cc1afc78c64c28e92752026a979bfe2046b3f36fa16` (blk 142533453)
+  - Shielded Claim ($0 fee, 0 exposed): `0x9c140db11632be8101ef374fe1713add23d5758dc6b5f408976d190227f27d27` (blk 142533488)
+- Flow D (Non-USDT Tokenized Gold XAUM, 0.00015 XAUM):
+  - Approve: `0x0a8df35a6bdc3f8e31ef63b6f05ce7715a16f31671ebdd6689a9c6b8388f87fb` (blk 142533508)
+  - Wrap ($0 fee): `0x124edb262a30850da0026214dd0dedd7edd8a9c5ca5e14ead75239e23178742b` (blk 142533536)
+  - Shielded Claim ($0 fee, 0 exposed): `0x65a1a23369d8614540496279bf41b926914059badf1f6aff1812a32d33050660` (blk 142533570)
+
+### 2026-12-19 Core Lifecycle Proofs (6 Txs)
 - 1->1 Permit2 Wrap ($0 fee): `0x6d7ffe56787019898a1265c2ef8424f8ebe7639aaad5ded4af8f3cd570eac7d4`
 - 1->3+fee Shielded Split (Tier 4): `0x9a0c8358cae84da242cdf14e9dd7d51193a0f3dcb9664b755db24324f803d808`
 - Gasless Unwrap Claim (EIP-55): `0x5246b1051db5da8d20e64829f8b6d1705a039f904a7cbf1024fbeb03658d0d21`

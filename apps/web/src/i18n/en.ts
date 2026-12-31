@@ -50,7 +50,7 @@ export const en = {
   heroOpenBtn: "Open Red Packet",
   heroJudgeOpenBtn: "Claim Real Mainnet USDT ($0 Gas)",
   heroHaveLinkBtn: "Have a #v2. / #v2p. Link? Open →",
-  heroSampleFoot: "Interactive preview — zero wallet popup. Real BSC Mainnet settlements are verified right beside this card.",
+  heroSampleFoot: "Interactive preview — zero wallet popup. 15 verified BSC Mainnet settlements across USDT, XAN & XAUM gold are linked right beside this card.",
   heroWasmWarming: "Shielded SDK warming silently in background…",
   heroOpenedTitle: "Envelope Unsealed (4 Shielded {symbol} Shares)",
   heroOpenedLead: "Toggle how a recipient claims Share #1 ({amount} {symbol}) and see what BscScan reveals in real time:",
@@ -123,7 +123,8 @@ export const en = {
   heroComparePrivate3: "0 BNB gas · $0.00 shielded fee · 35 official BSC assets",
   heroCompareProverNote:
     "Honest trust boundary: during proving, AnomaPay's delegated prover sees the proving witness (cannot steal funds without authority keys); Permit2 deposit total & optional 0x cash-out are public on BSC.",
-  heroProofsTitle: "6 Verified BSC Mainnet Transactions (Zero Custom Contracts)",
+  heroProofsTitle: "15 Verified BSC Mainnet Settlements (3 Assets: USDT · XAN · XAUM)",
+  heroFlowsSub: "4 Separated Mainnet Flows (2026-12-31 · 13 Txs · 0 Public Unwraps on B→C Re-Gift)",
   heroTechSummary: "Technical & Mainnet Details (ProtocolAdapter v2.0.2 · Galileo v2 PR #90 · Durable Sync)",
   heroShareReady: "Ready",
   heroShareTaken: "Claimed",
@@ -138,8 +139,11 @@ export const en = {
   trackBtn3: "3. Trace Claimer BNB Gas Source",
   trackInspectorLabel: "Inspect Any BSC Mainnet Tx Hash (Live RPC Verification)",
   trackInspectorBtn: "Inspect Privacy",
-  trackPresetShielded: "Our Shielded Claim (0xfd9af1c3…)",
-  trackPresetWrap: "Our Permit2 Entry (0x6d7ffe56…)",
+  trackPresetShielded: "Shielded Claim (0xfd9af1c3…)",
+  trackPresetRegift: "$0 B→C Re-Gift (0xf70cf3a1…)",
+  trackPresetXan: "20 XAN Claim (0x9c140db1…)",
+  trackPresetXaum: "XAUM Gold Claim (0x65a1a233…)",
+  trackPresetWrap: "Permit2 Entry (0x6d7ffe56…)",
   trackPresetPublic: "Public Red Packet #1 (0xd4134049…)",
 
   // Live Send Desk

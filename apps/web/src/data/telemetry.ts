@@ -19,8 +19,14 @@ export interface EvidenceEntry {
   protocol?: string;
   networkId?: number;
   category?: string;
+  flow?: string;
+  asset?: string;
   operation?: string;
   verificationStatus?: string;
+  blockNumber?: number;
+  gasUsed?: number;
+  nullifier?: string;
+  commitments?: number;
   ref: string;
   what: string;
   at: string;

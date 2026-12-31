@@ -20,12 +20,12 @@ export interface JudgeLivePacketConfig {
 
 export const JUDGE_LIVE_PACKET: JudgeLivePacketConfig = Object.freeze({
   liveFragment: "",
-  passphraseProtected: false,
+  passphraseProtected: true,
   tokenSymbol: "USDT",
   shareCount: 8,
   perShareDisplay: "0.10 USDT",
-  splitTxHash: "",
-  note: "Project-funded BSC Mainnet judge demonstration packet (populated after mainnet-v6-packets.mjs execution).",
+  splitTxHash: "0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b",
+  note: "Project-funded BSC Mainnet Flow A Year-of-the-Goat 1->8 USDT judge packet (0.85 USDT wrapped, 8 x 0.10 USDT Tier-16 padded shares; #v2p. passphrase-protected bearer link shared privately in judge notes, never committed to public git).",
 });
 
 export function hasLiveJudgePacket(cfg: JudgeLivePacketConfig = JUDGE_LIVE_PACKET): boolean {

@@ -1,6 +1,6 @@
 # Shhongbao — Threat Model v0.6
 
-Private red packets on AnomaPay (BNB Smart Chain Mainnet, `chainId 56`). One sender, one or many claimers; per-share amounts and who-claimed-what stay inside AnomaPay's shielded pool. Every statement below matches the shipped v6 codebase, 6 verified BSC Mainnet settlements in `evidence.json`, and our persistent SQLite Durable Object Worker (`shhongbao-worker` v6.0.0). Design: `docs/DESIGN.md`. Visibility data: `visibility.json`.
+Private red packets on AnomaPay (BNB Smart Chain Mainnet, `chainId 56`). One sender, one or many claimers; per-share amounts and who-claimed-what stay inside AnomaPay's shielded pool. Every statement below matches the shipped v6 codebase, 15 verified BSC Mainnet AnomaPay settlements (+ 4 Permit2 approvals across USDT, XAN & XAUM gold) in `evidence.json`, and our persistent SQLite Durable Object Worker (`shhongbao-worker` v6.1.0). Design: `docs/DESIGN.md`. Visibility data: `visibility.json`.
 
 Two explicit distribution modes:
 - **Personal 1-to-1 Exclusive Link (Recommended)** — one independent `#v2.`/`#v2p.` link per recipient, one share per link (`1→1` Permit2 Wrap at `$0.00` AnomaPay fee). Recipients cannot view or spend anyone else's share.

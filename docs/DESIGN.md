@@ -2,7 +2,7 @@
 
 Private personal (1-to-1) and group red packets built on the **AnomaPay Resource Machine** (BNB Smart Chain Mainnet, `chainId 56`). One sender funds shielded shares inside AnomaPay's shielded pool via zero-credential Permit2 Beta (`https://pay.v2.prod.heliax.app`, 35 official `feeEnabled` BSC assets); recipients open a zero-backend `#v2.`/`#v2p.` chat link and claim without installing an app, without holding BNB gas, and without exposing their wallet address or share amount on BSC.
 
-Every claim in this document matches the shipped v6 codebase and the 6 verified BSC Mainnet settlements in `evidence.json`. The optional offline sandbox mode running against `@anomapay/mock-backend` is explicitly labelled **simulated**.
+Every claim in this document matches the shipped v6 codebase and the 15 verified BSC Mainnet AnomaPay settlements (+ 4 Permit2 approvals across USDT, XAN & XAUM gold) in `evidence.json`. The optional offline sandbox mode running against `@anomapay/mock-backend` is explicitly labelled **simulated**.
 
 ---
 

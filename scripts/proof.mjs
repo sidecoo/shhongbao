@@ -105,7 +105,10 @@ function analyzeReceipt(receipt) {
 const t0 = Date.now();
 const evidence = JSON.parse(fs.readFileSync(path.join(ROOT, "evidence.json"), "utf8"));
 const anomaTxs = evidence.filter(
-  (e) => e.kind === "tx" && e.chain === "bsc" && (e.protocol === "anomapay" || /AnomaPay/i.test(e.what)),
+  (e) => e.kind === "tx" && e.chain === "bsc" && e.protocol === "anomapay",
+);
+const approvalTxs = evidence.filter(
+  (e) => e.kind === "tx" && e.chain === "bsc" && e.category === "approval",
 );
 const baselineTx = evidence.find((e) => e.kind === "tx" && e.chain === "bsc" && e.protocol === "public-baseline");
 
@@ -114,6 +117,7 @@ console.log("  SHHONGBAO — INDEPENDENT BSC MAINNET PRIVACY PROOF (ZERO KEYS ·
 console.log("================================================================================\n");
 
 const verifiedRows = [];
+const verifiedApprovals = [];
 const allVerifiedNullifiers = [];
 let shieldedTxCount = 0;
 let shieldedExposedRecipients = 0;
@@ -132,6 +136,8 @@ for (const entry of anomaTxs) {
     shieldedExposedRecipients += info.exposedRecipients;
   }
   verifiedRows.push({
+    flow: entry.flow || "Core",
+    asset: entry.asset || "USDT",
     op: entry.operation || "settlement",
     hash: `${entry.ref.slice(0, 12)}...${entry.ref.slice(-6)}`,
     block: info.blockNumber,
@@ -143,8 +149,27 @@ for (const entry of anomaTxs) {
   });
 }
 
-console.log(`Verified ${verifiedRows.length}/${anomaTxs.length} Shhongbao BSC Mainnet ProtocolAdapter v2.0.2 transactions:\n`);
+for (const entry of approvalTxs) {
+  const rec = await rpc("eth_getTransactionReceipt", [entry.ref]);
+  if (!rec || rec.status !== "0x1") {
+    throw new Error(`Invalid Permit2 approval receipt for ${entry.ref}`);
+  }
+  verifiedApprovals.push({
+    flow: entry.flow || "Permit2",
+    asset: entry.asset || "ERC20",
+    op: entry.operation || "approval",
+    hash: `${entry.ref.slice(0, 12)}...${entry.ref.slice(-6)}`,
+    block: Number(BigInt(rec.blockNumber)),
+    gasUsed: Number(BigInt(rec.gasUsed)),
+  });
+}
+
+console.log(`Verified ${verifiedRows.length}/${anomaTxs.length} Shhongbao BSC Mainnet ProtocolAdapter v2.0.2 settlements (+ ${verifiedApprovals.length} Permit2 approvals):\n`);
 console.table(verifiedRows);
+if (verifiedApprovals.length > 0) {
+  console.log(`Verified ${verifiedApprovals.length}/${approvalTxs.length} ERC-20 Permit2 approval transactions:\n`);
+  console.table(verifiedApprovals);
+}
 
 let baselineSummary = "AgcRedPackets #1 (1,000 public claims / 100% recipient exposure)";
 if (baselineTx) {
@@ -189,7 +214,7 @@ console.log(`  Endpoint:        ${WORKER_URL}`);
 console.log(`  Live BSC Head:   #${liveChainHead}`);
 console.log(`  Version/Storage: v${healthRes.version} (${healthRes.storageBackend})`);
 console.log(`  Nullifiers:      ${healthRes.nullifierCount} synced through block #${healthRes.syncedToBlock} (measuredLag=${measuredNfLag} blks, secondaryRpcVerified=${healthRes.secondaryRpcVerified})`);
-console.log(`  12/19 Retention: ${retainedCount}/${allVerifiedNullifiers.length} verified mainnet nullifiers retained across cold restarts`);
+console.log(`  NF Retention:    ${retainedCount}/${allVerifiedNullifiers.length} verified mainnet nullifiers retained across cold restarts`);
 console.log(`  Transfer Stats:  ${statsRes.metricLabel} = ${statsRes.totalEvents} txs (block #${statsRes.fromBlock}..#${statsRes.toBlock}, source=${statsRes.source}, degraded=${statsRes.degraded}, reportedGap=${statsRes.gapBlocks}, measuredLag=${measuredStatsLag} blks, includesProjectTxCount=${statsRes.includesProjectTxCount})`);
 console.log(`  Public Baseline: ${baselineSummary}`);
 

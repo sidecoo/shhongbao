@@ -104,6 +104,45 @@ export function createInitialSampleHeroState(): SampleHeroState {
   };
 }
 
+export const WAVE_C2_MAINNET_FLOWS = [
+  {
+    flow: "Flow A",
+    asset: "USDT",
+    step: "A. 1→8 Year-of-the-Goat Split",
+    badge: "Tier-16 · #v2p.",
+    hash: "0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b",
+    blockNumber: 142532997,
+    detail: "0.85 USDT wrapped → 8 × 0.10 USDT Tier-16 padded shares (0 exposed recipients; passphrase-locked #v2p. shared in judge notes)",
+  },
+  {
+    flow: "Flow B",
+    asset: "USDT",
+    step: "B. $0 B→C In-Pool Re-Gift",
+    badge: "0 Unwraps · $0",
+    hash: "0xf70cf3a1d8fa193b21e4af656204b002352fea94b411870f6205995b1f230b16",
+    blockNumber: 142533406,
+    detail: "0.20 USDT full in-pool relay: Claim B ($0) + Re-gift B→C ($0), 0 public unwraps, 0 exposed recipients",
+  },
+  {
+    flow: "Flow C",
+    asset: "XAN",
+    step: "C. Native Anoma XAN Claim",
+    badge: "20 XAN · $0",
+    hash: "0x9c140db11632be8101ef374fe1713add23d5758dc6b5f408976d190227f27d27",
+    blockNumber: 142533488,
+    detail: "20 XAN non-USDT native Anoma token: $0 wrap + $0 live shielded claim, 0 exposed recipients",
+  },
+  {
+    flow: "Flow D",
+    asset: "XAUM",
+    step: "D. Tokenized Gold XAUM",
+    badge: "Gold · $0",
+    hash: "0x65a1a23369d8614540496279bf41b926914059badf1f6aff1812a32d33050660",
+    blockNumber: 142533570,
+    detail: "0.00015 XAUM Matrixdock tokenized gold: $0 wrap + $0 live shielded claim, 0 exposed recipients",
+  },
+] as const;
+
 export const VERIFIED_MAINNET_PROOFS = [
   {
     step: "1. Wrap ($0)",
@@ -387,9 +426,24 @@ export function renderSampleHeroHtml(
           </div>
 
           <div class="sheet" style="padding:1.05rem 1.2rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.45rem;">
               <span class="stat-label" style="color:var(--ink);">${esc(t(locale, "heroProofsTitle"))}</span>
-              <span class="badge badge-hidden">Chain 56 · 35 Official Assets</span>
+              <span class="badge badge-hidden">Chain 56 · 3 Live Assets · 35 Supported</span>
+            </div>
+            <p class="field-hint" style="margin:0 0 0.5rem;font-size:0.78rem;">${esc(t(locale, "heroFlowsSub"))}</p>
+            <div class="proof-pills proof-pills-featured" style="margin-bottom:0.55rem;">
+              ${WAVE_C2_MAINNET_FLOWS.map(
+                f => `
+                  <div class="proof-pill-item is-featured" title="${esc(f.detail)}">
+                    <span class="proof-pill-step">${esc(f.step)} <span class="proof-pill-tag">${esc(f.badge)}</span></span>
+                    <span class="mono proof-pill-links">
+                      <a href="${LIVE_BSC_PINS.explorerTxPrefix}${esc(f.hash)}" target="_blank" rel="noopener noreferrer">${esc(f.hash.slice(0, 10))}… ↗</a>
+                      ·
+                      <a href="${LIVE_BSC_PINS.gnomaTxPrefix}${esc(f.hash)}" target="_blank" rel="noopener noreferrer">Gnoma</a>
+                    </span>
+                  </div>
+                `,
+              ).join("")}
             </div>
             <div class="proof-pills">
               ${VERIFIED_MAINNET_PROOFS.map(

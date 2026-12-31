@@ -104,7 +104,7 @@ Also observed: `@anomaorg/arm-bindings/package.json` specifies `"main": "./index
   - Multi-receiver `ParametersDraftResolver` + `PayloadBuilder.withAuthorization` (8-resource packet built in ~25 ms, 7.4 KB JSON; 3-resource claim in 2.8 KB).
   - Deterministic nullifiers: double-spending the same share yields the identical nullifier.
 - **Live v2 Production Endpoints (Zero Credentials Required, Verified 2026-12-19 → 2026-12-31):**
-  - `https://pay.v2.prod.heliax.app` and `https://galileo.v2.prod.heliax.app` are publicly accessible without API keys or credentials (35 live `feeEnabled: true` BSC assets verified via `GET /configuration/all`; 6 full-lifecycle BSC Mainnet transactions settled in `evidence.json`).
+  - `https://pay.v2.prod.heliax.app` and `https://galileo.v2.prod.heliax.app` are publicly accessible without API keys or credentials (35 live `feeEnabled: true` BSC assets verified via `GET /configuration/all`; 15 AnomaPay ProtocolAdapter v2.0.2 BSC Mainnet settlements + 4 Permit2 approvals across USDT, XAN & XAUM settled in `evidence.json`).
   - Historical note (2026-12-18): the older v1 hostnames (`pay.prod.heliax.app`, `galileo.prod.heliax.app`, and `*.anoma.money`) returned 404/NXDOMAIN; the v2 hostnames and Galileo header contract were subsequently confirmed via public GitHub Issue #88 and Heliax PR #90.
   - Our minimal Node.js `file:` WASM loading patch is published on [`boowenchen/anoma-app-sdk@d598301`](https://github.com/boowenchen/anoma-app-sdk/commit/d598301) and linked in Issue #88 & PR #90.
 

@@ -37,11 +37,54 @@ function renderEvidenceRef(kind: string, ref: string, chain?: string, protocol?:
   return `<code class="mono">${esc(ref)}</code>`;
 }
 
+interface SeparatedFlowSpec {
+  id: string;
+  title: string;
+  badge: string;
+  summary: string;
+  privacyNote: string;
+}
+
+const SEPARATED_MAINNET_FLOWS: readonly SeparatedFlowSpec[] = [
+  {
+    id: "Flow A",
+    title: "Flow A — Judge 1→8 USDT Year-of-the-Goat Packet",
+    badge: "USDT · Tier-16 · #v2p.",
+    summary: "0.85 USDT wrapped → 8 × 0.10 USDT shielded shares + fee + padding = 16 commitments (passphrase-protected #v2p. link shared privately in judge notes).",
+    privacyNote: "0 public ERC-20 transfers on split · 0 exposed recipients",
+  },
+  {
+    id: "Flow B",
+    title: "Flow B — Full In-Pool B→C Re-Gift Relay",
+    badge: "USDT · $0 Relay · 0 Unwraps",
+    summary: "0.20 USDT wrapped → Identity B $0.00 shielded claim → Identity B→C $0.00 shielded re-gift, keeping funds 100% inside the shielded pool.",
+    privacyNote: "0 public unwraps · $0.00 claim & re-gift fee · 0 BNB gas",
+  },
+  {
+    id: "Flow C",
+    title: "Flow C — Non-USDT Native Anoma XAN",
+    badge: "20 XAN · Non-USDT Live",
+    summary: "20 XAN wrapped via Permit2 ($0.00 fee) and claimed live inside AnomaPay's shielded pool ($0.00 fee, 0 BNB gas).",
+    privacyNote: "0 public ERC-20 transfers on claim · 0 exposed recipients",
+  },
+  {
+    id: "Flow D",
+    title: "Flow D — Non-USDT Tokenized Gold XAUM",
+    badge: "0.00015 XAUM · Physical Gold",
+    summary: "0.00015 Matrixdock Gold (XAUM) wrapped via Permit2 ($0.00 fee) and claimed live inside AnomaPay's shielded pool ($0.00 fee, 0 BNB gas).",
+    privacyNote: "0 public ERC-20 transfers on claim · 0 exposed recipients",
+  },
+];
+
 export function renderEvidenceView(container: HTMLElement): void {
   const mainnetSettlements = EVIDENCE_ENTRIES.filter(
-    e => e.kind === "tx" && e.chain === "bsc" && (e.protocol === "anomapay" || /AnomaPay/i.test(e.what)),
+    e => e.kind === "tx" && e.chain === "bsc" && e.protocol === "anomapay",
+  );
+  const approvalTxs = EVIDENCE_ENTRIES.filter(
+    e => e.kind === "tx" && e.chain === "bsc" && e.category === "approval",
   );
   const liveBscTxCount = mainnetSettlements.length;
+  const totalProjectBscTxs = mainnetSettlements.length + approvalTxs.length;
 
   container.innerHTML = `
     <header class="page-header">
@@ -49,7 +92,7 @@ export function renderEvidenceView(container: HTMLElement): void {
         <p class="eyebrow">Layer 1 · Live BSC Mainnet Lifecycle · Source: <code>evidence.json</code></p>
         <h1 id="page-heading" tabindex="-1">Mainnet Lifecycle Proofs &amp; Independent Verification</h1>
         <p class="page-lead">
-          Every Shhongbao step — Permit2 Wrap, Shielded Split, Zero-Gas Unwrap, $0.00 Shielded Claim, Recipient Re-Spend, and Zero-Gas Sender Reclaim — is settled on <strong>BNB Smart Chain Mainnet (chainId 56)</strong> with <strong>zero custom contracts</strong>. Run <code>npm run proof</code> in any terminal to verify all transactions directly against live BSC RPCs in 15 seconds.
+          Every Shhongbao capability — <strong>1→8 Year-of-the-Goat USDT Split (Tier-16)</strong>, <strong>Full In-Pool $0 B→C Re-Gift Relay (0 public unwraps)</strong>, <strong>Non-USDT Native Anoma XAN (20 XAN)</strong>, <strong>Tokenized Gold XAUM (0.00015 XAUM)</strong>, Gasless Unwrap, Recipient Re-Spend, and Zero-Gas Sender Reclaim — is settled on <strong>BNB Smart Chain Mainnet (chainId 56)</strong> with <strong>zero custom contracts</strong>. Run <code>npm run proof</code> in any terminal to verify all ${liveBscTxCount} ProtocolAdapter settlements + ${approvalTxs.length} Permit2 approvals against live BSC RPCs in 15 seconds.
         </p>
       </div>
     </header>
@@ -58,12 +101,12 @@ export function renderEvidenceView(container: HTMLElement): void {
       <div class="stat-card">
         <div class="stat-label">Live BSC Settlements</div>
         <div class="stat-value vermilion num">${liveBscTxCount}</div>
-        <div class="stat-note">Full wrap → split → claim → reclaim lifecycle</div>
+        <div class="stat-note">${totalProjectBscTxs} total BSC txs incl. ${approvalTxs.length} Permit2 approvals</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Official BSC Assets</div>
-        <div class="stat-value num" style="color:var(--emerald);">35</div>
-        <div class="stat-note">USDT · Gold XAUM · NVDAB/TSLAB · Memes</div>
+        <div class="stat-label">Live Settled / Supported Assets</div>
+        <div class="stat-value num" style="color:var(--emerald);">3 / 35</div>
+        <div class="stat-note">Live on-chain: USDT · XAN · Gold XAUM</div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Public Red Packets Audited</div>
@@ -77,10 +120,43 @@ export function renderEvidenceView(container: HTMLElement): void {
       </div>
     </div>
 
+    <section class="sheet sheet-accent" style="margin-bottom:1.5rem;" aria-labelledby="separated-flows-heading">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+        <div>
+          <p class="eyebrow" style="margin:0 0 0.2rem;">2026-12-31 Multi-Asset &amp; In-Pool Relay Verification · 4/4 Flows · 13 Txs · 3 Assets</p>
+          <h2 id="separated-flows-heading" style="margin:0;">4 Separated BSC Mainnet Showcase Flows</h2>
+        </div>
+        <span class="badge badge-hidden">4/4 Passing · 0 Exposed Recipients</span>
+      </div>
+      <div class="two-col" style="gap:0.9rem;">
+        ${SEPARATED_MAINNET_FLOWS.map(flow => {
+          const flowTxs = EVIDENCE_ENTRIES.filter(e => e.kind === "tx" && e.flow === flow.id);
+          return `<article class="sheet-inset" style="display:flex;flex-direction:column;gap:0.5rem;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;flex-wrap:wrap;">
+              <h3 style="margin:0;font-size:0.98rem;">${esc(flow.title)}</h3>
+              <span class="badge badge-hidden">${esc(flow.badge)}</span>
+            </div>
+            <p style="margin:0;font-size:0.84rem;color:var(--ink-2);">${esc(flow.summary)}</p>
+            <div style="font-size:0.78rem;color:var(--emerald);font-weight:650;">✓ ${esc(flow.privacyNote)}</div>
+            <div style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.15rem;">
+              ${flowTxs
+                .map(
+                  tx => `<div class="kv-pair" style="font-size:0.78rem;gap:0.5rem;">
+                    <span class="kv-key mono">${esc(tx.operation ?? "tx")}${tx.blockNumber ? ` · #${tx.blockNumber.toLocaleString()}` : ""}</span>
+                    <span class="kv-val">${renderEvidenceRef(tx.kind, tx.ref, tx.chain, tx.protocol, tx.what)}</span>
+                  </div>`,
+                )
+                .join("")}
+            </div>
+          </article>`;
+        }).join("")}
+      </div>
+    </section>
+
     <section class="sheet sheet-accent" style="margin-bottom:1.5rem;" aria-labelledby="mainnet-tx-heading">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
         <div>
-          <h2 id="mainnet-tx-heading" style="margin:0;">Layer 1: Verified BSC Mainnet Transactions</h2>
+          <h2 id="mainnet-tx-heading" style="margin:0;">Layer 1: All ${liveBscTxCount} Verified AnomaPay ProtocolAdapter v2.0.2 Settlements</h2>
           <p class="field-hint" style="margin:0.2rem 0 0;">Verify every receipt independently in 15 seconds: <code>npm run proof</code> (zero keys, read-only BSC RPC).</p>
         </div>
         <span class="badge badge-hidden">PA v2.0.2: 0x96F77C…053b</span>
@@ -100,7 +176,7 @@ export function renderEvidenceView(container: HTMLElement): void {
             ${mainnetSettlements
               .map(
                 (entry, idx) => `<tr>
-                  <th scope="row"><span class="badge badge-hidden">#${idx + 1} · ${esc(entry.operation ?? "settlement")}</span></th>
+                  <th scope="row"><span class="badge badge-hidden">#${idx + 1}${entry.flow ? ` · ${esc(entry.flow)}` : ""} · ${esc(entry.operation ?? "settlement")}</span></th>
                   <td data-label="Description">${esc(entry.what)}</td>
                   <td data-label="Explorers">${renderEvidenceRef(entry.kind, entry.ref, entry.chain, entry.protocol, entry.what)}</td>
                   <td data-label="Recorded" class="mono" style="white-space:nowrap;">${esc(entry.at.slice(0, 16).replace("T", " "))}Z</td>

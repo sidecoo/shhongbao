@@ -11,10 +11,10 @@
 - **Track:** AnomaPay — *Onchain Privacy Made Easy* (BNB Chain Privacy Hackathon)
 
 > **60-Second Judge Path (Zero Wallet · Zero BNB Required):**
-> 1. **Open [shhongbao.sidecoo.com](https://shhongbao.sidecoo.com/)** → unseal the festive red packet immediately (no WASM wait), toggle **Stay Shielded (`$0.00` fee)** vs. **Public 0x Cash-Out**, and run **Try to Track This Real Mainnet Packet** + **Inspect Any BSC Tx** right below the hero.
-> 2. **Verify all real BSC Mainnet transactions in 15 seconds:** run `npm run proof` (zero keys, read-only BSC RPC) — independently checks every settlement receipt (`0%` recipient address exposure on shielded claims vs. `100%` on public BSC red packets) plus our durable Worker's live non-degraded state (`source === "live-rpc"`, measured lag `<= 300` blocks).
+> 1. **Open [shhongbao.sidecoo.com](https://shhongbao.sidecoo.com/)** → unseal the festive red packet immediately (no WASM wait), toggle **Stay Shielded (`$0.00` fee)** vs. **Public 0x Cash-Out**, and run **Try to Track This Real Mainnet Packet** + **Inspect Any BSC Tx** (including `$0` B→C re-gift, native `XAN`, and gold `XAUM` presets) right below the hero.
+> 2. **Verify all 19 real BSC Mainnet transactions (15 ProtocolAdapter v2.0.2 settlements + 4 Permit2 approvals across USDT, XAN & XAUM) in 15 seconds:** run `npm run proof` (zero keys, read-only BSC RPC) — independently checks every settlement receipt (`0%` recipient address exposure on shielded claims & re-gifts vs. `100%` on public BSC red packets) plus our durable Worker's live non-degraded state (`source === "live-rpc"`, measured lag `<= 300` blocks, 100% nullifier retention).
 > 3. **Inspect our 35 official BSC assets & distribution modes:** switch between **Personal 1-to-1 Exclusive Links** (including CSV batch planner) and **Group Lucky Packets** (explicit first-come-first-served disclosure), with **Passkey PRF** zero-seed-phrase claiming and **`$0.00` in-pool re-gift relay**.
-> 4. **Verify full test suite locally:** `npm ci && npm run typecheck && npm test` (**329 tests across 7 workspaces**, CI in `.github/workflows/ci.yml`).
+> 4. **Verify full test suite locally:** `npm ci && npm run typecheck && npm test` (**330 tests across 7 workspaces**, CI in `.github/workflows/ci.yml`).
 
 ---
 
@@ -29,9 +29,31 @@ Measured from BNB Smart Chain blocks `134,531,505–137,185,882` (2026-11-20 →
 
 ---
 
-## 2. Live BSC Mainnet Settlement Proofs (Zero Custom Smart Contracts)
+## 2. Live BSC Mainnet Settlement Proofs (Zero Custom Smart Contracts · 15 Settlements + 4 Approvals · 3 Live Assets)
 
-All 6 full-lifecycle transactions executed on **BNB Smart Chain Mainnet (`chainId 56`)** directly against AnomaPay's official production Protocol Adapter (`0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b`) via zero-credential Permit2 Beta (`https://pay.v2.prod.heliax.app`):
+All **15 AnomaPay ProtocolAdapter v2.0.2 settlements** (plus **4 ERC-20 Permit2 approvals** = **19 verified BSC Mainnet txs**) executed on **BNB Smart Chain Mainnet (`chainId 56`)** directly against AnomaPay's official production Protocol Adapter (`0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b`) via zero-credential Permit2 Beta (`https://pay.v2.prod.heliax.app`).
+
+### 2A. 4 Separated Multi-Asset & In-Pool Relay Showcase Flows (2026-12-31 · 13 Txs · 3 Assets: `USDT`, `XAN`, `XAUM`)
+
+| Flow & Asset | Step | Block / Gas | Privacy & Fee | BscScan | Gnoma Explorer |
+|---|---|---|---|---|---|
+| **Flow A — Judge 1→8 `USDT`** (`0.85 USDT`, 8×`0.10 USDT` Year-of-the-Goat, `#v2p.` shared privately in judge notes) | ERC-20 Permit2 Approve | `142,532,881` · `46,134` | Permit2 allowance | [`0x12128996…da6e56`](https://bscscan.com/tx/0x12128996f810d0c918fe777d290fe70f6a357a4c39f1dddd7e7cdeedbbda6e56) | — |
+| **Flow A — Judge 1→8 `USDT`** | Permit2 Wrap (`0.85 USDT`) | `142,532,916` · `506,085` | **`$0.00` fee** · `0 BNB` | [`0xb9e5be3e…278bf`](https://bscscan.com/tx/0xb9e5be3ea9bec813ef1e160f2c9583e72b8fd56a5052f385651498b0cdd278bf) | [Gnoma ↗](https://exploreanoma.com/tx/0xb9e5be3ea9bec813ef1e160f2c9583e72b8fd56a5052f385651498b0cdd278bf) |
+| **Flow A — Judge 1→8 `USDT`** | **Shielded Split `1→8` (Tier-16)** | `142,532,997` · `845,938` | **`16` commitments · `0` exposed** | [`0x7ebebeff…9a3a3b`](https://bscscan.com/tx/0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b) | [Gnoma ↗](https://exploreanoma.com/tx/0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b) |
+| **Flow B — In-Pool `B→C` Relay** (`0.20 USDT`, **0 public unwraps**) | ERC-20 Permit2 Approve | `142,533,299` · `46,134` | Permit2 allowance | [`0xa7e4c9c0…4ceb02`](https://bscscan.com/tx/0xa7e4c9c06bb6f2571528bd9fb13f2ecbe9876c10373d3c381932fbcc0a4ceb02) | — |
+| **Flow B — In-Pool `B→C` Relay** | Permit2 Wrap (`0.20 USDT`) | `142,533,328` · `509,490` | **`$0.00` fee** · `0 BNB` | [`0x82043f8c…d9eaab`](https://bscscan.com/tx/0x82043f8ceb546f53273b7d079057a79712167db4050eb230bdbe567b71d9eaab) | [Gnoma ↗](https://exploreanoma.com/tx/0x82043f8ceb546f53273b7d079057a79712167db4050eb230bdbe567b71d9eaab) |
+| **Flow B — In-Pool `B→C` Relay** | **Shielded Claim B** | `142,533,373` · `421,300` | **`$0.00` fee · `0` exposed** | [`0x211761f3…7302a5`](https://bscscan.com/tx/0x211761f3dda37907453505c0f10f5fa0d7482efcef627cd80d8f6a50377302a5) | [Gnoma ↗](https://exploreanoma.com/tx/0x211761f3dda37907453505c0f10f5fa0d7482efcef627cd80d8f6a50377302a5) |
+| **Flow B — In-Pool `B→C` Relay** | **Shielded Re-Gift `B→C`** | `142,533,406` · `423,962` | **`$0.00` fee · `0` unwraps** | [`0xf70cf3a1…230b16`](https://bscscan.com/tx/0xf70cf3a1d8fa193b21e4af656204b002352fea94b411870f6205995b1f230b16) | [Gnoma ↗](https://exploreanoma.com/tx/0xf70cf3a1d8fa193b21e4af656204b002352fea94b411870f6205995b1f230b16) |
+| **Flow C — Native Anoma `XAN`** (`20 XAN`, non-USDT) | ERC-20 Permit2 Approve | `142,533,424` · `61,491` | Permit2 allowance | [`0x25b7459a…e39f67`](https://bscscan.com/tx/0x25b7459aa2ce519b1e994223bf63c54cee751bda19e17782a83db58e0ae39f67) | — |
+| **Flow C — Native Anoma `XAN`** | Permit2 Wrap (`20 XAN`) | `142,533,453` · `527,159` | **`$0.00` fee** · `0 BNB` | [`0x617621d6…36fa16`](https://bscscan.com/tx/0x617621d6790a991603bc4cc1afc78c64c28e92752026a979bfe2046b3f36fa16) | [Gnoma ↗](https://exploreanoma.com/tx/0x617621d6790a991603bc4cc1afc78c64c28e92752026a979bfe2046b3f36fa16) |
+| **Flow C — Native Anoma `XAN`** | **Live Shielded Claim (`20 XAN`)** | `142,533,488` · `427,318` | **`$0.00` fee · `0` exposed** | [`0x9c140db1…f27d27`](https://bscscan.com/tx/0x9c140db11632be8101ef374fe1713add23d5758dc6b5f408976d190227f27d27) | [Gnoma ↗](https://exploreanoma.com/tx/0x9c140db11632be8101ef374fe1713add23d5758dc6b5f408976d190227f27d27) |
+| **Flow D — Tokenized Gold `XAUM`** (`0.00015 XAUM`, non-USDT) | ERC-20 Permit2 Approve | `142,533,508` · `51,297` | Permit2 allowance | [`0x0a8df35a…8f87fb`](https://bscscan.com/tx/0x0a8df35a6bdc3f8e31ef63b6f05ce7715a16f31671ebdd6689a9c6b8388f87fb) | — |
+| **Flow D — Tokenized Gold `XAUM`** | Permit2 Wrap (`0.00015 XAUM`) | `142,533,536` · `514,795` | **`$0.00` fee** · `0 BNB` | [`0x124edb26…8742b`](https://bscscan.com/tx/0x124edb262a30850da0026214dd0dedd7edd8a9c5ca5e14ead75239e23178742b) | [Gnoma ↗](https://exploreanoma.com/tx/0x124edb262a30850da0026214dd0dedd7edd8a9c5ca5e14ead75239e23178742b) |
+| **Flow D — Tokenized Gold `XAUM`** | **Live Shielded Claim (`0.00015 XAUM`)** | `142,533,570` · `424,033` | **`$0.00` fee · `0` exposed** | [`0x65a1a233…050660`](https://bscscan.com/tx/0x65a1a23369d8614540496279bf41b926914059badf1f6aff1812a32d33050660) | [Gnoma ↗](https://exploreanoma.com/tx/0x65a1a23369d8614540496279bf41b926914059badf1f6aff1812a32d33050660) |
+
+> **Security Note (Flow A Judge Link):** The live passphrase-protected `#v2p.` bearer URL for Flow A (`8 × 0.10 USDT` Year-of-the-Goat packet) is strictly omitted from public git and provided separately in private judge notes so public bots cannot drain judge shares.
+
+### 2B. Core Full-Lifecycle Settlement Proofs (2026-12-19 · 6 Txs)
 
 | # | Lifecycle Step | Fee / Gas | BscScan | Gnoma Explorer |
 |---|---|---|---|---|

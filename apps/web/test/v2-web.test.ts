@@ -44,8 +44,11 @@ import { createInitialMobileSplitState, renderMobileSplitPreviewHtml } from "../
 import { extractCompactFromInput } from "../src/views/live-claim.js";
 import { parseBatchCsv } from "../src/views/live-send.js";
 import { createInitialVisibilityState } from "../src/views/visibility.js";
+import { JUDGE_LIVE_PACKET, hasLiveJudgePacket } from "../src/data/judge-packet.js";
+import { EVIDENCE_ENTRIES } from "../src/data/telemetry.js";
 import {
   VERIFIED_MAINNET_PROOFS,
+  WAVE_C2_MAINNET_FLOWS,
   createInitialSampleHeroState,
   renderSampleHeroHtml,
 } from "../src/views/sample-hero.js";
@@ -1102,5 +1105,52 @@ describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher &
       { asset: "USDT", theme: "lunar", locale: "en" },
     );
     expect(regiftedHtml).toContain("Re-Gifted Inside Shielded Pool!");
+  });
+
+  it("Wave C2 mainnet sync: registers all 13 separated BSC Mainnet txs (4 flows, 3 assets), renders 4 flow highlights in Hero, and keeps #v2p. judge bearer secret out of git", () => {
+    const waveC2Hashes = [
+      // Flow A (1->8 USDT Year-of-the-Goat)
+      "0x12128996f810d0c918fe777d290fe70f6a357a4c39f1dddd7e7cdeedbbda6e56",
+      "0xb9e5be3ea9bec813ef1e160f2c9583e72b8fd56a5052f385651498b0cdd278bf",
+      "0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b",
+      // Flow B (Full In-Pool B->C Re-gift Relay)
+      "0xa7e4c9c06bb6f2571528bd9fb13f2ecbe9876c10373d3c381932fbcc0a4ceb02",
+      "0x82043f8ceb546f53273b7d079057a79712167db4050eb230bdbe567b71d9eaab",
+      "0x211761f3dda37907453505c0f10f5fa0d7482efcef627cd80d8f6a50377302a5",
+      "0xf70cf3a1d8fa193b21e4af656204b002352fea94b411870f6205995b1f230b16",
+      // Flow C (Non-USDT Native Anoma XAN)
+      "0x25b7459aa2ce519b1e994223bf63c54cee751bda19e17782a83db58e0ae39f67",
+      "0x617621d6790a991603bc4cc1afc78c64c28e92752026a979bfe2046b3f36fa16",
+      "0x9c140db11632be8101ef374fe1713add23d5758dc6b5f408976d190227f27d27",
+      // Flow D (Non-USDT Tokenized Gold XAUM)
+      "0x0a8df35a6bdc3f8e31ef63b6f05ce7715a16f31671ebdd6689a9c6b8388f87fb",
+      "0x124edb262a30850da0026214dd0dedd7edd8a9c5ca5e14ead75239e23178742b",
+      "0x65a1a23369d8614540496279bf41b926914059badf1f6aff1812a32d33050660",
+    ];
+    for (const h of waveC2Hashes) {
+      const entry = EVIDENCE_ENTRIES.find(e => e.ref === h);
+      expect(entry, `Missing Wave C2 tx ${h} in evidence.json`).toBeDefined();
+      expect(entry?.blockNumber).toBeGreaterThan(142_500_000);
+      expect(entry?.gasUsed).toBeGreaterThan(20_000);
+    }
+
+    const anomaSettlements = EVIDENCE_ENTRIES.filter(e => e.kind === "tx" && e.chain === "bsc" && e.protocol === "anomapay");
+    expect(anomaSettlements).toHaveLength(15);
+
+    const approvals = EVIDENCE_ENTRIES.filter(e => e.kind === "tx" && e.chain === "bsc" && e.category === "approval");
+    expect(approvals).toHaveLength(4);
+
+    // Hero renders all 4 Wave C2 showcase flows
+    expect(WAVE_C2_MAINNET_FLOWS).toHaveLength(4);
+    const heroHtml = renderSampleHeroHtml(createInitialSampleHeroState(), "en", buildFallbackAnonymitySnapshot());
+    for (const flow of WAVE_C2_MAINNET_FLOWS) {
+      expect(heroHtml).toContain(flow.hash);
+    }
+
+    // Security guard: Flow A #v2p. bearer link is NEVER committed in judge-packet.ts
+    expect(JUDGE_LIVE_PACKET.liveFragment).toBe("");
+    expect(hasLiveJudgePacket(JUDGE_LIVE_PACKET)).toBe(false);
+    expect(JUDGE_LIVE_PACKET.passphraseProtected).toBe(true);
+    expect(JUDGE_LIVE_PACKET.splitTxHash).toBe("0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b");
   });
 });
