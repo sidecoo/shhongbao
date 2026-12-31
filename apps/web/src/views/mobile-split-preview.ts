@@ -266,7 +266,7 @@ export function renderMobileSplitPreviewHtml(
           </div>
           <div class="split-qr-box">
             <img alt="Scannable Offline QR Code for shhongbao.sidecoo.com" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(qrSvg)}" width="164" height="164" />
-            <span class="mono" style="font-size:0.72rem;color:var(--ink-2);">shhongbao.sidecoo.com</span>
+            <span class="mono split-qr-url">shhongbao.sidecoo.com</span>
           </div>
         </div>
         <div class="split-card-actions">

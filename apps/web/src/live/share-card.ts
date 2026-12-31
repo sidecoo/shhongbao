@@ -137,7 +137,9 @@ function buildFiligreeDots(seed: string): string {
  */
 export function renderOfflineRedPacketSvg(input: OfflineShareCardInput): string {
   const palette = THEME_PALETTES[input.theme ?? "lunar"] ?? THEME_PALETTES.lunar;
-  const safeGreeting = escapeXml((input.greeting.trim() || "Happy Year of the Goat (2027)").slice(0, 72));
+  const safeGreeting = escapeXml((input.greeting.trim() || "Happy Year of the Goat (2027)").slice(0, 58));
+  const greetingFontSize =
+    safeGreeting.length <= 24 ? 36 : safeGreeting.length <= 34 ? 31 : safeGreeting.length <= 46 ? 26 : 22;
   const count = Math.max(1, Math.min(32, Math.trunc(input.shareCount)));
   const rawToken = (input.tokenSymbol.trim() || "USDT").slice(0, 16);
   const token = escapeXml(rawToken);
@@ -185,7 +187,7 @@ export function renderOfflineRedPacketSvg(input: OfflineShareCardInput): string 
     `<text x="148" y="98" font-family="Georgia, serif" font-size="30" font-weight="700" fill="#F7F3EB">Shhongbao · 2027</text>`,
     `<text x="148" y="124" font-family="system-ui, -apple-system, sans-serif" font-size="14" letter-spacing="1.6" fill="#F7E5B4">${escapeXml(palette.subtitle)}</text>`,
     `<text x="74" y="176" font-family="monospace" font-size="14" letter-spacing="1.4" fill="#F7E5B4">${assetTag}</text>`,
-    `<text x="74" y="232" font-family="Georgia, serif" font-size="40" font-weight="700" fill="#FFFDF8">&#8220;${safeGreeting}&#8221;</text>`,
+    `<text x="74" y="232" font-family="Georgia, serif" font-size="${greetingFontSize}" font-weight="700" fill="#FFFDF8">&#8220;${safeGreeting}&#8221;</text>`,
     `<rect x="74" y="266" width="350" height="44" rx="22" fill="#F7E5B4"/>`,
     `<text x="249" y="294" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" letter-spacing="1" fill="#2A120A">${shareLabel}</text>`,
     `<rect x="442" y="266" width="356" height="44" rx="22" fill="none" stroke="#F7E5B4" stroke-width="2"/>`,
