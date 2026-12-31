@@ -31,24 +31,24 @@ const STANDARD_BUCKETS: readonly { bucket: string; wei: bigint }[] = [
 
 /**
  * Verified address-free historical BSC Mainnet AnomaPay Forwarder USDT/USDC baseline
- * verified directly against BSC Mainnet RPC eth_getTransactionReceipt across 714 V2 txs
- * covering BSC blocks 134,526,724 -> 142,325,500 (258 real wraps/unwraps; includes 4 from this project; 0 user addresses).
- * Accumulated continuously from `toBlock + 1` in durable storage (zero skipped blocks).
+ * verified directly against BSC Mainnet RPC across BSC blocks 134,526,724 -> 142,464,710
+ * (274 real wraps/unwraps; includes 4 from this project; 0 user addresses).
+ * Accumulated continuously from `toBlock + 1` in durable storage with per-chunk cursor persistence.
  */
 export const HISTORICAL_BSC_FORWARDER_BASELINE = Object.freeze({
   fromBlock: 134_526_724,
-  toBlock: 142_325_500,
-  totalWraps: 110,
-  totalUnwraps: 148,
-  nonStandardEvents: 177,
+  toBlock: 142_464_710,
+  totalWraps: 119,
+  totalUnwraps: 155,
+  nonStandardEvents: 187,
   uniqueUnwrapK1Pct: 45.9,
   includesProjectTxCount: 4,
   buckets: Object.freeze({
     "0.50": { wrapCount: 2, unwrapCount: 3 },
     "1.00": { wrapCount: 11, unwrapCount: 39 },
-    "2.00": { wrapCount: 3, unwrapCount: 9 },
+    "2.00": { wrapCount: 3, unwrapCount: 13 },
     "5.00": { wrapCount: 1, unwrapCount: 6 },
-    "10.00": { wrapCount: 2, unwrapCount: 5 },
+    "10.00": { wrapCount: 2, unwrapCount: 7 },
     "20.00": { wrapCount: 0, unwrapCount: 0 },
   } as Record<string, { wrapCount: number; unwrapCount: number }>),
 });
@@ -217,6 +217,7 @@ export interface SyncAnonymityStatsOptions {
   primaryRpcUrl?: string;
   secondaryRpcUrl?: string;
   fallbackRpcUrl?: string;
+  archiveRpcUrl?: string;
   storageBackend?: string;
   chainId?: number;
   forwarder?: string;
@@ -251,30 +252,45 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
   const timeoutMs = opts.rpcTimeoutMs ?? 8_000;
   const now = opts.now ? opts.now() : Math.floor(Date.now() / 1000);
 
-  const fallbackWith = async (reason: string): Promise<AnonymityStatsSnapshot> => {
+  const fallbackWith = async (
+    reason: string,
+    extra: { chainHead?: number; cursorToBlock?: number } = {},
+  ): Promise<AnonymityStatsSnapshot> => {
     const cached = await readCachedAnonymityStats(opts.kv);
-    if (cached && cached.source === "live-rpc") {
+    const effectiveTo = extra.cursorToBlock ?? cached?.toBlock ?? 0;
+    const computedGap =
+      extra.chainHead !== undefined && effectiveTo > 0
+        ? Math.max(0, extra.chainHead - effectiveTo)
+        : cached?.gapBlocks;
+    if (cached && cached.totalEvents > 0) {
       return {
         ...cached,
+        toBlock: effectiveTo,
+        ...(extra.chainHead !== undefined ? { chainHead: extra.chainHead } : {}),
+        ...(computedGap !== undefined ? { gapBlocks: computedGap } : {}),
         source: "unavailable",
         degraded: true,
-        note: `Stale cached histogram degraded (fail-closed: ${reason}); zero user addresses.`,
+        note: `Stale cached histogram degraded (fail-closed: ${reason}${computedGap !== undefined ? `; lag=${computedGap} blocks` : ""}); zero user addresses.`,
       };
     }
-    return buildFallbackAnonymityStats({
-      chainId,
-      forwarder,
-      now,
-      reason,
-      ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
-    });
+    return {
+      ...buildFallbackAnonymityStats({
+        chainId,
+        forwarder,
+        now,
+        reason,
+        ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
+      }),
+      ...(extra.chainHead !== undefined ? { chainHead: extra.chainHead } : {}),
+      ...(computedGap !== undefined ? { gapBlocks: computedGap } : {}),
+    };
   };
 
   if (!opts.primaryRpcUrl || !opts.secondaryRpcUrl) {
     return fallbackWith("dual RPC endpoints not configured");
   }
 
-  const tipCandidates = [opts.primaryRpcUrl, opts.secondaryRpcUrl, opts.fallbackRpcUrl].filter(
+  const tipCandidates = [opts.primaryRpcUrl, opts.secondaryRpcUrl, opts.fallbackRpcUrl, opts.archiveRpcUrl].filter(
     (u): u is string => Boolean(u),
   );
   const tipResults = await Promise.allSettled(
@@ -301,14 +317,15 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
     return fallbackWith(`RPC tip divergence ${divergence} > ${maxDivergence}`);
   }
 
-  const confirmedHead = Math.max(0, Math.min(primaryHead, secondaryHead) - confirmationLag);
+  const chainHead = Math.min(primaryHead, secondaryHead);
+  const confirmedHead = Math.max(0, chainHead - confirmationLag);
   const useHistoricalBaseline =
     chainId === 56 &&
     forwarder.toLowerCase() === DEFAULT_FORWARDER.toLowerCase() &&
     confirmedHead >= HISTORICAL_BSC_FORWARDER_BASELINE.toBlock;
 
   const paddedForwarder = padAddressTopic(forwarder);
-  const rpcCandidates = [opts.primaryRpcUrl, opts.secondaryRpcUrl, opts.fallbackRpcUrl].filter(
+  const rpcCandidates = [opts.primaryRpcUrl, opts.secondaryRpcUrl, opts.fallbackRpcUrl, opts.archiveRpcUrl].filter(
     (u): u is string => Boolean(u),
   );
 
@@ -344,7 +361,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
   const normTransferTopic = normalizeHex32(ERC20_TRANSFER_TOPIC);
 
   if (useHistoricalBaseline) {
-    // Continuous gap-free cursor mode: ALWAYS advance from cursor.cursorToBlock + 1 (NEVER jump!)
+    // Continuous cursor mode: ALWAYS advance from cursor.cursorToBlock + 1 and persist EVERY chunk immediately!
     const existingCursor = await readPersistentCursor(opts.kv, chainId, forwarder);
     const cursor: PersistentAnonymityCursor = existingCursor ?? {
       v: 2,
@@ -359,6 +376,64 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
       updatedAt: now,
     };
 
+    const buildSnapshot = (degraded: boolean, errorReason?: string): AnonymityStatsSnapshot => {
+      const buckets: AnonymityBucketCount[] = STANDARD_BUCKETS.map(b => {
+        const base = HISTORICAL_BSC_FORWARDER_BASELINE.buckets[b.bucket];
+        const delta = cursor.deltaBuckets[b.bucket];
+        const wrapCount = (base?.wrapCount ?? 0) + (delta?.wrapCount ?? 0);
+        const unwrapCount = (base?.unwrapCount ?? 0) + (delta?.unwrapCount ?? 0);
+        return {
+          bucket: b.bucket,
+          amountWei: b.wei.toString(10),
+          wrapCount,
+          unwrapCount,
+          k: wrapCount + unwrapCount,
+        };
+      });
+
+      const totalWraps = HISTORICAL_BSC_FORWARDER_BASELINE.totalWraps + cursor.deltaWraps;
+      const totalUnwraps = HISTORICAL_BSC_FORWARDER_BASELINE.totalUnwraps + cursor.deltaUnwraps;
+      const nonStandardEvents = HISTORICAL_BSC_FORWARDER_BASELINE.nonStandardEvents + cursor.deltaNonStandard;
+      const liveDeltaEvents = cursor.deltaWraps + cursor.deltaUnwraps;
+      const liveDeltaFromBlock = HISTORICAL_BSC_FORWARDER_BASELINE.toBlock + 1;
+      const crowded = pickCrowded(buckets);
+      // Real measured lag from verified chainHead (NEVER hardcoded to 0!)
+      const realGapBlocks = Math.max(0, chainHead - cursor.cursorToBlock);
+
+      return {
+        v: 1,
+        chainId,
+        forwarder,
+        windowBlocks,
+        fromBlock: HISTORICAL_BSC_FORWARDER_BASELINE.fromBlock,
+        toBlock: cursor.cursorToBlock,
+        updatedAt: now,
+        source: degraded ? "unavailable" : "live-rpc",
+        degraded,
+        addressFree: true,
+        metricLabel: SAME_DENOM_METRIC_LABEL,
+        includesProjectTxCount: HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount,
+        chainHead,
+        gapBlocks: realGapBlocks,
+        ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
+        totalEvents: totalWraps + totalUnwraps,
+        totalWraps,
+        totalUnwraps,
+        nonStandardEvents,
+        mostCrowdedBucket: crowded.bucket,
+        mostCrowdedK: crowded.k,
+        buckets,
+        historicalBaselineToBlock: HISTORICAL_BSC_FORWARDER_BASELINE.toBlock,
+        liveDeltaFromBlock,
+        liveDeltaEvents,
+        uniqueUnwrapK1Pct: HISTORICAL_BSC_FORWARDER_BASELINE.uniqueUnwrapK1Pct,
+        note: degraded
+          ? `Degraded Forwarder sync (${errorReason ?? "eth_getLogs failed"}; persisted cursor at #${cursor.cursorToBlock}, lag=${realGapBlocks} blocks behind #${chainHead}); zero user addresses.`
+          : `Same-Denomination Public Transfers (NOT unique people; includes ${HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount} from this project). Continuous verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_BASELINE.fromBlock}..${HISTORICAL_BSC_FORWARDER_BASELINE.toBlock}, ${HISTORICAL_BSC_FORWARDER_BASELINE.totalWraps + HISTORICAL_BSC_FORWARDER_BASELINE.totalUnwraps} transfers) + live durable cursor (${liveDeltaFromBlock}..${cursor.cursorToBlock}, +${liveDeltaEvents}, lag=${realGapBlocks} blocks behind #${chainHead}); zero user addresses.`,
+      };
+    };
+
+    let chunksPersisted = 0;
     try {
       let nextFrom = cursor.cursorToBlock + 1;
       for (let chunk = 0; chunk < maxChunks && nextFrom <= confirmedHead; chunk++) {
@@ -389,66 +464,27 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
           else cursor.deltaNonStandard++;
         }
 
+        // Persist EVERY completed chunk immediately to durable storage so a later chunk failure NEVER discards progress!
         cursor.cursorToBlock = chunkTo;
+        cursor.updatedAt = now;
+        await opts.kv.put(ANONYMITY_CURSOR_KEY, JSON.stringify(cursor));
+        chunksPersisted++;
         nextFrom = chunkTo + 1;
       }
-    } catch {
-      return fallbackWith("Forwarder eth_getLogs query failed");
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const degradedSnap = buildSnapshot(
+        true,
+        `Forwarder eth_getLogs failed after ${chunksPersisted} persisted chunk(s): ${errMsg}`,
+      );
+      // Persist latest real cursor snapshot (marked degraded) so /health accurately reports real lag & degraded status
+      await opts.kv.put(ANONYMITY_STATS_KEY, JSON.stringify(degradedSnap), { expirationTtl: 3600 });
+      return degradedSnap;
     }
 
     cursor.updatedAt = now;
     await opts.kv.put(ANONYMITY_CURSOR_KEY, JSON.stringify(cursor));
-
-    const buckets: AnonymityBucketCount[] = STANDARD_BUCKETS.map(b => {
-      const base = HISTORICAL_BSC_FORWARDER_BASELINE.buckets[b.bucket];
-      const delta = cursor.deltaBuckets[b.bucket];
-      const wrapCount = (base?.wrapCount ?? 0) + (delta?.wrapCount ?? 0);
-      const unwrapCount = (base?.unwrapCount ?? 0) + (delta?.unwrapCount ?? 0);
-      return {
-        bucket: b.bucket,
-        amountWei: b.wei.toString(10),
-        wrapCount,
-        unwrapCount,
-        k: wrapCount + unwrapCount,
-      };
-    });
-
-    const totalWraps = HISTORICAL_BSC_FORWARDER_BASELINE.totalWraps + cursor.deltaWraps;
-    const totalUnwraps = HISTORICAL_BSC_FORWARDER_BASELINE.totalUnwraps + cursor.deltaUnwraps;
-    const nonStandardEvents = HISTORICAL_BSC_FORWARDER_BASELINE.nonStandardEvents + cursor.deltaNonStandard;
-    const liveDeltaEvents = cursor.deltaWraps + cursor.deltaUnwraps;
-    const liveDeltaFromBlock = HISTORICAL_BSC_FORWARDER_BASELINE.toBlock + 1;
-    const crowded = pickCrowded(buckets);
-
-    const snapshot: AnonymityStatsSnapshot = {
-      v: 1,
-      chainId,
-      forwarder,
-      windowBlocks,
-      fromBlock: HISTORICAL_BSC_FORWARDER_BASELINE.fromBlock,
-      toBlock: cursor.cursorToBlock,
-      updatedAt: now,
-      source: "live-rpc",
-      degraded: false,
-      addressFree: true,
-      metricLabel: SAME_DENOM_METRIC_LABEL,
-      includesProjectTxCount: HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount,
-      gapBlocks: 0,
-      ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
-      totalEvents: totalWraps + totalUnwraps,
-      totalWraps,
-      totalUnwraps,
-      nonStandardEvents,
-      mostCrowdedBucket: crowded.bucket,
-      mostCrowdedK: crowded.k,
-      buckets,
-      historicalBaselineToBlock: HISTORICAL_BSC_FORWARDER_BASELINE.toBlock,
-      liveDeltaFromBlock,
-      liveDeltaEvents,
-      uniqueUnwrapK1Pct: HISTORICAL_BSC_FORWARDER_BASELINE.uniqueUnwrapK1Pct,
-      note: `Same-Denomination Public Transfers (NOT unique people; includes ${HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount} from this project). Continuous verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_BASELINE.fromBlock}..${HISTORICAL_BSC_FORWARDER_BASELINE.toBlock}, 258 transfers) + gap-free live cursor (${liveDeltaFromBlock}..${cursor.cursorToBlock}, +${liveDeltaEvents}, 0 skipped blocks); zero user addresses.`,
-    };
-
+    const snapshot = buildSnapshot(false);
     await opts.kv.put(ANONYMITY_STATS_KEY, JSON.stringify(snapshot), { expirationTtl: 3600 });
     return snapshot;
   }
@@ -488,7 +524,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
       else deltaNonStandard++;
     }
   } catch {
-    return fallbackWith("Forwarder eth_getLogs query failed");
+    return fallbackWith("Forwarder eth_getLogs query failed", { chainHead });
   }
 
   const buckets: AnonymityBucketCount[] = STANDARD_BUCKETS.map(b => {
@@ -504,6 +540,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
   });
 
   const crowded = pickCrowded(buckets);
+  const realGapBlocks = Math.max(0, chainHead - confirmedHead);
   const snapshot: AnonymityStatsSnapshot = {
     v: 1,
     chainId,
@@ -516,7 +553,8 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
     degraded: false,
     addressFree: true,
     metricLabel: SAME_DENOM_METRIC_LABEL,
-    gapBlocks: 0,
+    chainHead,
+    gapBlocks: realGapBlocks,
     ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
     totalEvents: deltaWraps + deltaUnwraps,
     totalWraps: deltaWraps,
@@ -525,7 +563,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
     mostCrowdedBucket: crowded.bucket,
     mostCrowdedK: crowded.k,
     buckets,
-    note: "Address-free Same-Denomination Public Transfers histogram of anomapay-erc20-forwarder USDT/USDC transfers (dual-RPC tip agreement + primary eth_getLogs); zero user addresses stored or returned.",
+    note: `Address-free Same-Denomination Public Transfers histogram of anomapay-erc20-forwarder USDT/USDC transfers (dual-RPC tip agreement + primary eth_getLogs; lag=${realGapBlocks} blocks); zero user addresses stored or returned.`,
   };
 
   await opts.kv.put(ANONYMITY_STATS_KEY, JSON.stringify(snapshot), { expirationTtl: 3600 });

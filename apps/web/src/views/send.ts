@@ -34,7 +34,7 @@ export function createInitialSendState(): SendViewState {
     count: 4,
     minInput: "1.00",
     pad: true,
-    message: "Happy Year of the Horse — Shielded on AnomaPay",
+    message: "Happy Year of the Goat — Shielded on AnomaPay",
     lastCreated: [],
     revealedLinks: new Set<number>(),
     error: null,

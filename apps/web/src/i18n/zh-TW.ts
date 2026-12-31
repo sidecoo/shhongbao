@@ -26,7 +26,7 @@ export const zhTW: Messages = {
   settingsCancel: "取消",
   langToggle: "English",
 
-  // v6 消費級首屏（2027-02-06 農曆新年馬年紅包）
+  // v6 消費級首屏（2027-02-06 農曆新年羊年紅包）
   heroEyebrow: "2027 農曆新年（2/6）私密壓歲錢 · AnomaPay × BNB Smart Chain",
   heroHeading: "一條聊天連結送出 USDT、黃金或美股紅包 — 不再公開親友錢包",
   heroLead:
@@ -38,7 +38,8 @@ export const zhTW: Messages = {
   heroThemeTeam: "團隊賞金",
   heroDemoBadge: "10 秒互動體驗 · 免連接錢包",
   heroJudgeLiveBadge: "BSC 主網實鏈 · 評審真領紅包",
-  heroSampleGreeting: "2027 馬年大吉 — 私密紅包祝福",
+  heroJudgeClaimedBadge: "評審紅包已領完 · 10 秒互動示範",
+  heroSampleGreeting: "2027 羊年大吉 — 私密紅包祝福",
   heroSampleGreetingWedding: "百年好合永浴愛河 — 私密婚禮禮金",
   heroSampleGreetingTeam: "辛苦了！感謝本次專案交付 — 團隊賞金",
   heroSampleSub: "支援 35 種官方資產（USDT、黃金 XAUM、美股 NVDAB/TSLAB）· 免 BNB Gas · $0.00 池內領取。",

@@ -7,14 +7,14 @@
 - **Live Web App:** https://shhongbao.sidecoo.com (EN / 繁體中文 · **Zero-Wait Festive Hero** + 35 Official BSC Assets + Passkey PRF)
 - **Demo Video:** https://youtu.be/hlk9t-Od8is
 - **Source Repository:** https://github.com/sidecoo/shhongbao
-- **Live Persistent Worker (SQLite Durable Object · 0 Block Gap):** [`/health`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health) · [`/anonymity-stats`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/anonymity-stats)
+- **Live Persistent Worker (SQLite Durable Object · Per-Chunk Cursor):** [`/health`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health) · [`/anonymity-stats`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/anonymity-stats)
 - **Track:** AnomaPay — *Onchain Privacy Made Easy* (BNB Chain Privacy Hackathon)
 
 > **60-Second Judge Path (Zero Wallet · Zero BNB Required):**
 > 1. **Open [shhongbao.sidecoo.com](https://shhongbao.sidecoo.com/)** → unseal the festive red packet immediately (no WASM wait), toggle **Stay Shielded (`$0.00` fee)** vs. **Public 0x Cash-Out**, and run **Try to Track This Real Mainnet Packet** + **Inspect Any BSC Tx** right below the hero.
-> 2. **Verify all real BSC Mainnet transactions in 15 seconds:** run `npm run proof` (zero keys, read-only BSC RPC) — independently checks every settlement receipt (`0%` recipient address exposure on shielded claims vs. `100%` on public BSC red packets) plus our durable Worker's `0`-gap continuous cursor.
+> 2. **Verify all real BSC Mainnet transactions in 15 seconds:** run `npm run proof` (zero keys, read-only BSC RPC) — independently checks every settlement receipt (`0%` recipient address exposure on shielded claims vs. `100%` on public BSC red packets) plus our durable Worker's live non-degraded state (`source === "live-rpc"`, measured lag `<= 300` blocks).
 > 3. **Inspect our 35 official BSC assets & distribution modes:** switch between **Personal 1-to-1 Exclusive Links** (including CSV batch planner) and **Group Lucky Packets** (explicit first-come-first-served disclosure), with **Passkey PRF** zero-seed-phrase claiming and **`$0.00` in-pool re-gift relay**.
-> 4. **Verify full test suite locally:** `npm ci && npm run typecheck && npm test` (**317 tests across 7 workspaces**, CI in `.github/workflows/ci.yml`).
+> 4. **Verify full test suite locally:** `npm ci && npm run typecheck && npm test` (**326 tests across 7 workspaces**, CI in `.github/workflows/ci.yml`).
 
 ---
 
@@ -65,11 +65,11 @@ All 6 full-lifecycle transactions executed on **BNB Smart Chain Mainnet (`chainI
   - **Personal 1-to-1 Exclusive Links (Recommended):** 1 share per link + CSV Batch Recipient Planner — recipients never see anyone else's gift.
   - **Group Lucky Packets (First-Come, First-Served):** Explicit pre-send disclosure that group link holders can view and claim available shares and senders can reclaim unspent shares anytime.
 - **Zero-Backend Compact Links (`#v2.` / `#v2p.`), 3 Festive Themes & Offline Share Cards:** Lunar New Year 2027, Wedding & Gift, and Team Bounty themes packed into URL `#fragment`s (scrubbed immediately via `history.replaceState`), with zero-tracking `t.me/share/url` Telegram sharing, native mobile share, and 100% offline SVG/Canvas PNG cards.
-- **Persistent SQLite Durable Object Worker (`shhongbao-worker` v6.0.0 — 0 Block Gap):**
-  - Backed by strongly consistent Cloudflare SQLite Durable Object (`SHHONGBAO_STATE`), seeded with **1,531 verified BSC Mainnet `ActionExecuted` nullifiers** (permanently retaining our 2026-12-19 claimed shares across cold restarts and days) and advancing continuously block-by-block with dual-RPC tip-height agreement + 15-block lag (`POST /nullifiers/check` permanently disabled with `410 Gone`).
-  - Serves address-free **Same-Denomination Public Transfers** (`GET /anonymity-stats`) continuously accumulated from block `134,526,724` through live BSC head with **`0` skipped blocks** (`258+` USDT/USDC transfers; explicitly notes counts represent transfers, not unique people, and include `4` transfers from this project).
-- **Upstream SDK Contribution (`#88` → Heliax Official `PR #90` + Ready PR Draft):**
-  - Our Issue [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) was replied to on **2026-12-22** by Heliax engineer Harrison Mendonça (`euharrison`) linking [PR #90](https://github.com/anoma/anoma-app-sdk/pull/90) ([comment ↗](https://github.com/anoma/anoma-app-sdk/issues/88#issuecomment-3683569959)); Shhongbao adopted PR #90's Galileo v2 `x-discovery-key` + `401 → POST /add_key` opt-in contract. Because PR #90 did not yet patch Node.js `file:` WASM loading in `arm-bindings/bundled/index.ts`, our verified minimal upstream PR draft is prepared in [`docs/UPSTREAM-ANOMA-PR.md`](docs/UPSTREAM-ANOMA-PR.md).
+- **Persistent SQLite Durable Object Worker (`shhongbao-worker` v6.1.0 — Per-Chunk Durable Sync):**
+  - Backed by strongly consistent Cloudflare SQLite Durable Object (`SHHONGBAO_STATE`), seeded with **1,568 verified BSC Mainnet `ActionExecuted` nullifiers** (permanently retaining our 2026-12-19 claimed shares across cold restarts and days) and persisting EVERY completed chunk immediately with dual-RPC tip-height agreement + 15-block lag + multi-RPC failover (`POST /nullifiers/check` permanently disabled with `410 Gone`).
+  - Serves address-free **Same-Denomination Public Transfers** (`GET /anonymity-stats`) continuously accumulated from block `134,526,724` through live BSC head with real measured `gapBlocks = max(0, chainHead - toBlock)` (`274+` USDT/USDC transfers; explicitly notes counts represent transfers, not unique people, and include `4` transfers from this project).
+- **Upstream SDK Contribution (`#88` → Heliax Official `PR #90` + Verified Fork Patch `d598301`):**
+  - Our Issue [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) was replied to on **2026-12-22** by Heliax engineer Harrison Mendonça (`euharrison`) linking [PR #90](https://github.com/anoma/anoma-app-sdk/pull/90) ([comment ↗](https://github.com/anoma/anoma-app-sdk/issues/88#issuecomment-7957984476)); Shhongbao adopted PR #90's Galileo v2 `x-discovery-key` + `401 → POST /add_key` opt-in contract. Because PR #90 did not yet patch Node.js `file:` WASM loading in `arm-bindings/bundled/index.ts`, our minimal patch is pushed on [`boowenchen/anoma-app-sdk@d598301`](https://github.com/boowenchen/anoma-app-sdk/commit/d598301) and shared on Issue #88 & PR #90 (with full diff & test in [`docs/UPSTREAM-ANOMA-PR.md`](docs/UPSTREAM-ANOMA-PR.md)).
 
 ---
 

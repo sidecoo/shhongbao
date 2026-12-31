@@ -40,11 +40,14 @@ import {
   MANIFEST_CACHE_CONTROL,
   MAX_CIPHERTEXT_BYTES,
   MemoryKV,
+  ShhongbaoStateDO,
   computeUploadHmac,
+  createDurableKvAdapter,
   createWorkerApp,
   decodeActionExecutedNullifiers,
   mergeNullifiers,
   signManifestUpload,
+  syncForwarderAnonymityStats,
   syncNullifiersFromRpc,
   type WorkerEnv,
 } from "../src/index.js";
@@ -727,7 +730,7 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     expect(json.buckets.every(b => b.k === 0)).toBe(true);
   });
 
-  it("v6 continuous cursor merge: combines verified 12/30 BSC Forwarder history (258 txs) with gap-free multi-chunk live cursor across 2,500+ blocks", async () => {
+  it("v6 continuous cursor merge: combines verified 12/31 BSC Forwarder history (274 txs) with gap-free multi-chunk live cursor across 2,500+ blocks and computes real gapBlocks", async () => {
     const kv = new MemoryKV();
     const env = makeEnv(kv);
     const seenRanges: Array<[number, number]> = [];
@@ -736,8 +739,8 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
       if (body.method === "eth_blockNumber") {
-        // 2,500 blocks above baseline (142,325,500) -> confirmedHead = 142,328,000 (requires 3 consecutive chunks!)
-        const block = url.includes("primary") ? `0x${(142_328_015).toString(16)}` : `0x${(142_328_015).toString(16)}`;
+        // 2,500 blocks above baseline (142,464,710) -> chainHead = 142,467,225, confirmedHead = 142,467,210 (3 chunks!)
+        const block = url.includes("primary") ? `0x${(142_467_225).toString(16)}` : `0x${(142_467_225).toString(16)}`;
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
       }
       if (body.method === "eth_getLogs") {
@@ -747,7 +750,7 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
         const isWrap = filter.topics[2] !== null;
         if (isWrap) seenRanges.push([fb, tb]);
         // Only emit events in the first chunk so we verify zero double-counting across chunks
-        if (fb === 142_325_501) {
+        if (fb === 142_464_711) {
           const logs = isWrap
             ? [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(1n * 10n ** 18n) }]
             : [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(DEFAULT_FORWARDER), padAddr(USER_B)], data: padUint(985_000_000_000_000_000n) }];
@@ -766,6 +769,7 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
       degraded: boolean;
       metricLabel: string;
       includesProjectTxCount: number;
+      chainHead: number;
       gapBlocks: number;
       fromBlock: number;
       toBlock: number;
@@ -781,31 +785,33 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     expect(json.degraded).toBe(false);
     expect(json.metricLabel).toBe("Same-Denomination Public Transfers");
     expect(json.includesProjectTxCount).toBe(4);
-    expect(json.gapBlocks).toBe(0);
+    expect(json.chainHead).toBe(142_467_225);
+    // Real measured lag behind chainHead (15-block BSC confirmation lag; NEVER hardcoded 0!)
+    expect(json.gapBlocks).toBe(15);
     expect(json.fromBlock).toBe(134_526_724);
-    expect(json.historicalBaselineToBlock).toBe(142_325_500);
-    expect(json.liveDeltaFromBlock).toBe(142_325_501); // Strictly baseline + 1 (zero gap, zero double-counting)
-    expect(json.toBlock).toBe(142_328_000);
-    // Verify consecutive gap-free chunks: [142325501..142326500], [142326501..142327500], [142327501..142328000]
+    expect(json.historicalBaselineToBlock).toBe(142_464_710);
+    expect(json.liveDeltaFromBlock).toBe(142_464_711); // Strictly baseline + 1 (zero gap, zero double-counting)
+    expect(json.toBlock).toBe(142_467_210);
+    // Verify consecutive gap-free chunks: [142464711..142465710], [142465711..142466710], [142466711..142467210]
     expect(seenRanges).toEqual([
-      [142_325_501, 142_326_500],
-      [142_326_501, 142_327_500],
-      [142_327_501, 142_328_000],
+      [142_464_711, 142_465_710],
+      [142_465_711, 142_466_710],
+      [142_466_711, 142_467_210],
     ]);
     expect(json.liveDeltaEvents).toBe(2);
-    expect(json.totalEvents).toBe(258 + 2);
+    expect(json.totalEvents).toBe(274 + 2);
     expect(json.mostCrowdedBucket).toBe("1.00");
     expect(json.mostCrowdedK).toBe(50 + 2);
     expect(json.uniqueUnwrapK1Pct).toBe(45.9);
   });
 
-  it("v6 persistent nullifiers: seeds all 1,531 verified historical BSC nullifiers (incl. 12/19 claimed shares) and survives cold restarts", async () => {
+  it("v6 persistent nullifiers: seeds all 1,568 verified historical BSC nullifiers (incl. 12/19 claimed shares) and survives cold restarts", async () => {
     const kv = new MemoryKV();
     const env = makeEnv(kv);
     const mockFetch = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { method: string };
       if (body.method === "eth_blockNumber") {
-        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: `0x${(142_325_615).toString(16)}` }), { status: 200 });
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: `0x${(142_464_825).toString(16)}` }), { status: 200 });
       }
       if (body.method === "eth_getLogs") {
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }), { status: 200 });
@@ -816,14 +822,15 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     const app1 = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_005_000 });
     const rep = await app1.scheduled({}, env);
     expect(rep?.status).toBe("synced");
-    expect(rep?.totalNullifiers).toBe(1531);
+    expect(rep?.totalNullifiers).toBe(1568);
+    expect(rep?.gapBlocks).toBe(15);
 
     // Cold-start a brand-new Worker instance sharing only persistent KV/DO storage
     const app2 = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_090_000 });
     const snapRes = await app2.fetch(new Request("https://worker.invalid/nullifiers"), env);
     const snap = (await snapRes.json()) as { count: number; nullifiers: string[]; toBlock: number };
-    expect(snap.count).toBe(1531);
-    expect(snap.toBlock).toBe(142_325_600);
+    expect(snap.count).toBe(1568);
+    expect(snap.toBlock).toBe(142_464_810);
     // Verify all 3 claimed/reclaimed shares from 2026-12-19 mainnet run are permanently marked spent!
     expect(snap.nullifiers).toContain("4ba02520c7fe9157a8ca6bd9ab2f719d6160d59653bc5143589bf5f6adb488ee"); // Share #0 unwrap
     expect(snap.nullifiers).toContain("acfad68361804f933ee183762a3d8704769238950bfc4e191e177d222803c909"); // Share #1 shielded
@@ -839,7 +846,7 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
       if (body.method === "eth_blockNumber") {
-        const block = `0x${(142_325_615).toString(16)}`;
+        const block = `0x${(142_464_825).toString(16)}`;
         return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: block }), { status: 200 });
       }
       if (body.method === "eth_getLogs") {
@@ -855,10 +862,157 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     const app = createWorkerApp({ fetchFn: mockFetch, now: () => 1_800_004_000 });
     const res = await app.fetch(new Request("https://worker.invalid/anonymity-stats"), env);
     expect(res.status).toBe(200);
-    const json = (await res.json()) as { source: string; degraded: boolean; totalEvents: number };
+    const json = (await res.json()) as { source: string; degraded: boolean; totalEvents: number; gapBlocks: number };
     expect(json.source).toBe("live-rpc");
     expect(json.degraded).toBe(false);
-    expect(json.totalEvents).toBe(258);
+    expect(json.totalEvents).toBe(274);
+    expect(json.gapBlocks).toBe(15);
     expect(secondaryLogsCalls).toBe(2);
+  });
+
+  it("P0-5 regression: persists EVERY completed chunk immediately even when a later chunk fails, and reports real non-zero gapBlocks", async () => {
+    const kv = new MemoryKV();
+    const chainHead = 142_467_725; // 3,000 blocks above baseline 142,464,710 -> 3 chunks (1000 each)
+
+    const partialFailFetch = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { method: string; params: unknown[] };
+      if (body.method === "eth_blockNumber") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: `0x${chainHead.toString(16)}` }), { status: 200 });
+      }
+      if (body.method === "eth_getLogs") {
+        const filter = body.params[0] as { address: unknown; fromBlock: string; topics: (string | null)[] };
+        const fb = Number(BigInt(filter.fromBlock));
+        // Chunk 1 (142464711..142465710) succeeds; Chunk 2 (142465711..) fails with 429 across all RPCs!
+        if (fb >= 142_465_711) {
+          return new Response("rate limited", { status: 429 });
+        }
+        if (typeof filter.address === "string") {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: [{ topics: [DEFAULT_ACTION_EXECUTED_TOPIC], data: encodeActionExecutedData([NF_A]) }],
+            }),
+            { status: 200 },
+          );
+        }
+        const isWrap = filter.topics[2] !== null;
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: isWrap
+              ? [{ topics: [ERC20_TRANSFER_TOPIC, padAddr(USER_A), padAddr(DEFAULT_FORWARDER)], data: padUint(1n * 10n ** 18n) }]
+              : [],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    // 1. Nullifier sync: chunk 1 MUST be persisted despite chunk 2 failing!
+    const nfRep = await syncNullifiersFromRpc({
+      kv,
+      primaryRpcUrl: "https://primary.rpc.invalid",
+      secondaryRpcUrl: "https://secondary.rpc.invalid",
+      fetchFn: partialFailFetch,
+      now: () => 1_800_006_000,
+    });
+    expect(nfRep.status).toBe("degraded");
+    expect(nfRep.committed).toBe(true);
+    expect(nfRep.chunksPersisted).toBe(1);
+    expect(nfRep.toBlock).toBe(142_465_710);
+    expect(nfRep.gapBlocks).toBe(chainHead - 142_465_710); // 2,015 blocks behind, NOT 0!
+    expect(nfRep.totalNullifiers).toBe(1569);
+
+    // 2. Anonymity sync: chunk 1 cursor MUST be persisted despite chunk 2 failing, with real gapBlocks!
+    const anonRep = await syncForwarderAnonymityStats({
+      kv,
+      primaryRpcUrl: "https://primary.rpc.invalid",
+      secondaryRpcUrl: "https://secondary.rpc.invalid",
+      fetchFn: partialFailFetch,
+      now: () => 1_800_006_000,
+    });
+    expect(anonRep.degraded).toBe(true);
+    expect(anonRep.source).toBe("unavailable");
+    expect(anonRep.toBlock).toBe(142_465_710);
+    expect(anonRep.chainHead).toBe(chainHead);
+    expect(anonRep.gapBlocks).toBe(chainHead - 142_465_710); // Real measured lag (2,015), NEVER 0!
+    expect(anonRep.totalEvents).toBe(275); // 274 baseline + 1 persisted from chunk 1!
+  });
+});
+
+describe("ShhongbaoStateDO SQLite Durable Object unit tests (P1-6)", () => {
+  function makeMockSql() {
+    const rows = new Map<string, { v: string; expires_at: number | null }>();
+    return {
+      rows,
+      exec(query: string, ...bindings: unknown[]) {
+        const q = query.trim();
+        if (q.startsWith("CREATE TABLE")) return { toArray: () => [] };
+        if (q.startsWith("SELECT v, expires_at FROM kv_store WHERE k = ?")) {
+          const k = String(bindings[0]);
+          const r = rows.get(k);
+          return { toArray: () => (r ? [{ v: r.v, expires_at: r.expires_at }] : []) };
+        }
+        if (q.startsWith("SELECT 1 AS present FROM kv_store WHERE k = ?")) {
+          const k = String(bindings[0]);
+          return { toArray: () => (rows.has(k) ? [{ present: 1 }] : []) };
+        }
+        if (q.startsWith("DELETE FROM kv_store WHERE k = ? AND expires_at")) {
+          const k = String(bindings[0]);
+          const now = Number(bindings[1]);
+          const r = rows.get(k);
+          if (r && r.expires_at !== null && r.expires_at > 0 && r.expires_at <= now) rows.delete(k);
+          return { toArray: () => [] };
+        }
+        if (q.startsWith("DELETE FROM kv_store WHERE k = ?")) {
+          rows.delete(String(bindings[0]));
+          return { toArray: () => [] };
+        }
+        if (q.startsWith("INSERT OR IGNORE INTO kv_store")) {
+          const [k, v, exp] = bindings as [string, string, number | null];
+          if (!rows.has(k)) rows.set(k, { v, expires_at: exp });
+          return { toArray: () => [] };
+        }
+        if (q.startsWith("INSERT OR REPLACE INTO kv_store")) {
+          const [k, v, exp] = bindings as [string, string, number | null];
+          rows.set(k, { v, expires_at: exp });
+          return { toArray: () => [] };
+        }
+        throw new Error(`Unsupported mock SQL: ${q}`);
+      },
+    };
+  }
+
+  it("persists values via SQLite storage, rejects missing keys/bad methods, expires TTL entries, and enforces atomic nx=1 write-once", async () => {
+    const sql = makeMockSql();
+    const doInstance = new ShhongbaoStateDO({ storage: { sql } });
+
+    // Missing key -> 400; unsupported DELETE -> 405; missing value -> 404
+    expect((await doInstance.fetch(new Request("https://do.internal/kv"))).status).toBe(400);
+    expect((await doInstance.fetch(new Request("https://do.internal/kv?k=foo", { method: "DELETE" }))).status).toBe(405);
+    expect((await doInstance.fetch(new Request("https://do.internal/kv?k=missing"))).status).toBe(404);
+
+    // Adapter round-trip PUT & GET
+    const adapter = createDurableKvAdapter({
+      idFromName: name => name,
+      get: () => ({ fetch: req => doInstance.fetch(req) }),
+    });
+    await adapter.put("cursor:v2", JSON.stringify({ toBlock: 142_465_000 }));
+    expect(await adapter.get("cursor:v2")).toBe(JSON.stringify({ toBlock: 142_465_000 }));
+
+    // Expired entry is deleted on read and returns null (404)
+    sql.rows.set("expired:key", { v: "old", expires_at: 1000 });
+    expect(await adapter.get("expired:key")).toBeNull();
+    expect(sql.rows.has("expired:key")).toBe(false);
+
+    // Atomic nx=1 write-once rejects second write with 409
+    const first = await doInstance.fetch(new Request("https://do.internal/kv?k=once&nx=1", { method: "PUT", body: "v1" }));
+    expect(first.status).toBe(200);
+    const second = await doInstance.fetch(new Request("https://do.internal/kv?k=once&nx=1", { method: "PUT", body: "v2" }));
+    expect(second.status).toBe(409);
+    expect(await adapter.get("once")).toBe("v1");
   });
 });

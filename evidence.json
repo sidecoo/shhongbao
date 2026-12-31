@@ -82,8 +82,8 @@
     "kind": "audit",
     "chain": "bsc",
     "ref": "https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health",
-    "what": "Live self-hosted Cloudflare Worker v6.0.0 with persistent SQLite Durable Object (SHHONGBAO_STATE): continuous gap-free block cursor seeded with 1,531 verified BSC Mainnet nullifiers (retaining 2026-12-19 claims across cold restarts) + address-free Same-Denomination Public Transfers histogram (258 transfers, 0 skipped blocks, includes 4 from this project), fail-closed dual-RPC tip agreement, 15-block lag, POST /nullifiers/check disabled (410 Gone)",
-    "at": "2026-12-30T07:18:00Z"
+    "what": "Live self-hosted Cloudflare Worker v6.1.0 with persistent SQLite Durable Object (SHHONGBAO_STATE): per-chunk durable block cursor seeded with 1,568 verified BSC Mainnet nullifiers (retaining 2026-12-19 claims across cold restarts) + address-free Same-Denomination Public Transfers histogram (274+ transfers, real measured gapBlocks = max(0, chainHead - toBlock), includes 4 from this project), fail-closed dual-RPC tip agreement across 3 eth_getLogs-capable public RPCs, 15-block lag, POST /nullifiers/check disabled (410 Gone)",
+    "at": "2026-12-31T00:51:00Z"
   },
   {
     "kind": "audit",
@@ -100,8 +100,8 @@
   {
     "kind": "test",
     "ref": "packages/core/test/",
-    "what": "Unit, property (fast-check), frozen vectors, v2-v6 Permit2 + 35 official BSC assets with 9/18 decimal isolation + pinned feePublicKeys + deterministic randSeed + compact #v2./#v2p. v3 themed/mode fragments + Same-Denomination Public Transfers guidance + AES-256-GCM .shhongbao encrypted backups + tamper-evident Selective-Disclosure Proof Receipts + regressions (195 tests passed)",
-    "at": "2026-12-30T07:20:00Z"
+    "what": "Unit, property (fast-check), frozen vectors, v2-v6 Permit2 + 35 official BSC assets with 9/18 decimal isolation & per-asset safety caps + pinned feePublicKeys + deterministic randSeed + compact #v2./#v2p. v3 themed/mode fragments + Same-Denomination Public Transfers guidance + AES-256-GCM .shhongbao encrypted backups + tamper-evident Selective-Disclosure Proof Receipts + regressions (196 tests passed)",
+    "at": "2026-12-31T00:51:00Z"
   },
   {
     "kind": "test",
@@ -130,14 +130,14 @@
   {
     "kind": "test",
     "ref": "packages/worker/test/worker.test.ts",
-    "what": "Cloudflare Worker v6.0.0: write-once encrypted manifest store, per-IP rate limit, Bearer/HMAC gate, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, persistent historical nullifiers (1,531 incl. 12/19 claims), gap-free multi-chunk continuous cursor for Same-Denomination Public Transfers (258 transfers, 0 skipped blocks), disabled per-share lookup (410) (14 tests passed)",
-    "at": "2026-12-30T07:20:00Z"
+    "what": "Cloudflare Worker v6.1.0 & ShhongbaoStateDO: write-once encrypted manifest store, per-IP rate limit, Bearer/HMAC gate, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, persistent historical nullifiers (1,568 incl. 12/19 claims), per-chunk durable persistence & real measured gapBlocks for Same-Denomination Public Transfers (274+ transfers), ShhongbaoStateDO SQLite TTL/nx tests, disabled per-share lookup (410) (16 tests passed)",
+    "at": "2026-12-31T00:51:00Z"
   },
   {
     "kind": "test",
     "ref": "apps/web/test/",
-    "what": "Static frontend unit, security, v6 Lunar New Year 3-theme zero-wait hero, Try-to-Track & Any BSC Tx Privacy Inspector, WebAuthn Passkey PRF & graceful fallback, 35-asset catalog, Individual vs Group separation, in-pool shielded re-gift, Permit2 lock, 100% EN/zh-TW i18n parity, strict CSP + _headers, offline SVG share card, Worker sync & Galileo v2 opt-in tests (32 tests passed)",
-    "at": "2026-12-30T07:25:00Z"
+    "what": "Static frontend unit, security, v6 Lunar New Year (Year of the Goat) 3-theme zero-wait hero, judge-exhausted demo fallback, Try-to-Track & Any BSC Tx Privacy Inspector, WebAuthn Passkey PRF memory-only seed & discoverable recovery, low-price XAN split-fee preflight, regift crash-recovery lock, Step2 resume, claim collision retry, real footer sync status, 35-asset catalog, Permit2 lock, 100% EN/zh-TW i18n parity, strict CSP + _headers, offline SVG share card & Galileo v2 opt-in tests (38 tests passed)",
+    "at": "2026-12-31T00:51:00Z"
   },
   {
     "kind": "benchmark",
@@ -150,8 +150,8 @@
     "kind": "benchmark",
     "chain": "bsc",
     "ref": "docs/SDK-FINDINGS.md",
-    "what": "BSC mainnet AnomaPay Protocol Adapter (0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b) verified V2 census through block 142,325,500 (2026-12-30): 714 V2 txs, 1,531 nullifiers, 258 USDT/USDC Forwarder transfers (includes 4 from this project; 45.9% unique-amount exits)",
-    "at": "2026-12-30T07:10:00Z"
+    "what": "BSC mainnet AnomaPay Protocol Adapter (0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b) verified V2 census through block 142,464,710 (2026-12-31): 1,568 nullifiers, 274 USDT/USDC Forwarder transfers (includes 4 from this project; 45.9% unique-amount exits)",
+    "at": "2026-12-31T00:51:00Z"
   },
   {
     "kind": "tx",

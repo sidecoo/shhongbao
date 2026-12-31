@@ -287,6 +287,92 @@ export function minShareUnitsForAsset(token: LiveTokenPin): bigint {
   return 10n ** BigInt(Math.max(0, token.decimals - 2)); // 0.01 token
 }
 
+/**
+ * Per-asset single-packet safety cap in raw token base units.
+ * Prevents high-price assets (XAUM gold, ETH, stocks) from passing huge USD totals while allowing
+ * low-unit-price assets (XAN, PEPE, TUT, FLOKI, BABYDOGE) to send realistic dollar-equivalent packets.
+ */
+export function maxPacketUnitsForAsset(token: LiveTokenPin): bigint {
+  const unit = 10n ** BigInt(token.decimals);
+  const sym = token.symbol.toUpperCase();
+  if (token.category === "stablecoins" || sym === "USDT" || sym === "USDC" || sym === "USD1" || sym === "USDE") {
+    return 25n * unit; // $25
+  }
+  if (sym === "XAUM" || sym === "ETH") {
+    return token.decimals >= 2 ? 10n ** BigInt(token.decimals - 2) : 1n; // 0.01 XAUM/ETH (~$30-$36)
+  }
+  if (sym === "WBNB") {
+    return token.decimals >= 2 ? 5n * (10n ** BigInt(token.decimals - 2)) : 1n; // 0.05 WBNB (~$32)
+  }
+  if (sym === "AAVE") {
+    return token.decimals >= 1 ? 2n * (10n ** BigInt(token.decimals - 1)) : 1n; // 0.2 AAVE
+  }
+  if (sym === "LINK" || sym === "UNI") {
+    return 5n * unit;
+  }
+  if (sym === "WLFI") {
+    return 200n * unit;
+  }
+  if (sym === "XAN") {
+    return 5_000n * unit; // ~5,000 XAN (~$33)
+  }
+  if (token.category === "stocks") {
+    return token.decimals >= 1 ? 2n * (10n ** BigInt(token.decimals - 1)) : 1n; // 0.2 share
+  }
+  if (sym === "PEPE") {
+    return 5_000_000n * unit; // 5M PEPE (~$50)
+  }
+  if (sym === "BABYDOGE") {
+    return 10_000_000_000n * unit; // 10B BABYDOGE (9d)
+  }
+  if (sym === "FLOKI") {
+    return 10_000_000n * unit; // 10M FLOKI (9d)
+  }
+  if (token.category === "memes") {
+    return 100_000n * unit; // TUT, CHEEMS, MUBARAK, BROCCOLI, etc.
+  }
+  return 25n * unit;
+}
+
+/**
+ * Conservative USD reference prices for fallback split-fee buffer sizing & dry-run safety estimation.
+ * Callers with network access should prefer live price feeds where available.
+ */
+export const CONSERVATIVE_ASSET_USD_PRICES: Readonly<Record<string, number>> = Object.freeze({
+  USDT: 1.0,
+  USDC: 1.0,
+  USD1: 1.0,
+  USDE: 1.0,
+  XAUM: 3600,
+  ETH: 3200,
+  WBNB: 650,
+  AAVE: 220,
+  LINK: 15,
+  UNI: 8,
+  WLFI: 0.15,
+  XAN: 0.0066,
+  NVDAB: 180,
+  TSLAB: 350,
+  AAPLB: 240,
+  SPYB: 600,
+  QQQB: 520,
+  SPCXB: 250,
+  MSTRB: 320,
+  CRCLB: 100,
+  MUB: 120,
+  SNDKB: 60,
+  GMEB: 30,
+  BNCB: 20,
+  PEPE: 0.00001,
+  FLOKI: 0.0001,
+  BABYDOGE: 0.000000002,
+  TUT: 0.03,
+  CHEEMS: 0.000001,
+  MUBARAK: 0.05,
+  BROCCOLI: 0.03,
+  "$BANANA": 0.01,
+});
+
 /** Build-time snapshot of BSC AnomaPay V2 network activity (avoids runtime IP leak to third-party explorers). */
 export const ANONYMITY_SET_SNAPSHOT = Object.freeze({
   capturedAt: "2026-12-30",

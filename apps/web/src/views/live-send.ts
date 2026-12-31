@@ -4,12 +4,12 @@ import {
   HISTORICAL_BSC_FORWARDER_SNAPSHOT,
   LIVE_BSC_PINS,
   LIVE_MAX_SHARES,
-  MAX_LIVE_PACKET_UNITS,
   buildFallbackAnonymitySnapshot,
   encryptLiveRecoveryPack,
   evaluateAmountKAnonymity,
   findBscAssetBySymbol,
   formatUnits,
+  maxPacketUnitsForAsset,
   minShareUnitsForAsset,
   parseUnits,
   quantumForAsset,
@@ -45,9 +45,11 @@ import {
   fetchVerifiedLiveConfig,
   fetchWorkerAnonymityStats,
   formatLiveError,
+  inspectLivePacket,
   reconstructResultFromLock,
   type LiveSendResult,
 } from "../live/live-engine.js";
+import { JUDGE_LIVE_PACKET, hasLiveJudgePacket } from "../data/judge-packet.js";
 import {
   exportRedPacketCardPng,
   randomVisualSealNonce,
@@ -130,7 +132,7 @@ export function createInitialLiveSendState(): LiveSendState {
     count: 1,
     minInput: "0.05",
     pad: true,
-    message: "Happy Year of the Horse (2027) — Shhongbao",
+    message: "Happy Year of the Goat (2027) — Shhongbao",
     passphrase: "",
     revealPassphrase: false,
     batchCsvInput: "Alice, 1.00\nBob, 1.00\nCarol, 2.00",
@@ -240,9 +242,13 @@ export function renderLiveSendView(
     visualNonce: state.cardVisualNonce,
   });
 
-  const isLiveRadarHealthy = state.anonymityStats.source === "live-rpc" && !state.anonymityStats.degraded;
+  const isLiveRadarHealthy =
+    state.anonymityStats.source === "live-rpc" &&
+    !state.anonymityStats.degraded &&
+    (state.anonymityStats.gapBlocks ?? 0) <= 300;
   const maxBucketK = Math.max(1, ...state.anonymityStats.buckets.map(b => b.k));
   const groupedAssets = groupAssetsByCategory(state.assetsCatalog);
+  const assetPacketCap = maxPacketUnitsForAsset(activeToken);
 
   let formError: string | null = null;
   if (totalUnits === undefined || totalUnits <= 0n) {
@@ -257,8 +263,8 @@ export function renderLiveSendView(
     formError = `Share count must be between 1 and ${LIVE_MAX_SHARES}.`;
   } else if (totalUnits < BigInt(effectiveCount) * minUnits) {
     formError = `Total must be at least ${effectiveCount} × ${formatUnits(minUnits, tokDecimals)} = ${formatUnits(BigInt(effectiveCount) * minUnits, tokDecimals)} ${activeToken.symbol}.`;
-  } else if (isStable && wrapAmount && wrapAmount > MAX_LIVE_PACKET_UNITS) {
-    formError = `Live Beta stablecoin cap is ${formatUnits(MAX_LIVE_PACKET_UNITS, tokDecimals)} ${activeToken.symbol} (including fee buffer).`;
+  } else if (wrapAmount && wrapAmount > assetPacketCap) {
+    formError = `Live Beta single-packet cap for ${activeToken.symbol} is ${formatUnits(assetPacketCap, tokDecimals)} ${activeToken.symbol} (including split fee buffer).`;
   } else if (new TextEncoder().encode(state.message.trim()).length > 120) {
     formError = "Greeting exceeds 120 UTF-8 bytes for compact URL #fragment.";
   }
@@ -549,8 +555,10 @@ export function renderLiveSendView(
             <span class="badge ${isLiveRadarHealthy ? "badge-hidden" : "badge-caution"}">
               ${
                 isLiveRadarHealthy
-                  ? `Continuous Durable Sync · #${state.anonymityStats.toBlock} (${state.anonymityStats.totalEvents} txs · 0 gap)`
-                  : "Live Sync Offline (Fail-Closed)"
+                  ? `Continuous Durable Sync · #${state.anonymityStats.toBlock} (${state.anonymityStats.totalEvents} txs · lag ${state.anonymityStats.gapBlocks ?? 0} blks)`
+                  : state.anonymityStats.source === "live-rpc" && !state.anonymityStats.degraded && (state.anonymityStats.gapBlocks ?? 0) > 300
+                    ? `Catching Up · #${state.anonymityStats.toBlock} (lag ${state.anonymityStats.gapBlocks} blks)`
+                    : `Live Sync Offline (Fail-Closed${state.anonymityStats.gapBlocks !== undefined ? ` · lag ${state.anonymityStats.gapBlocks} blks` : ""})`
               }
             </span>
           </div>
@@ -600,7 +608,7 @@ export function renderLiveSendView(
           <p class="field-hint" style="margin:0.45rem 0 0;">
             ${
               state.anonymityStats.historicalBaselineToBlock
-                ? `Counts represent same-denomination public Forwarder transfers (NOT unique people; includes ${state.anonymityStats.includesProjectTxCount ?? 4} transfers from this project). Continuous scan #${state.anonymityStats.fromBlock}..#${state.anonymityStats.toBlock} (0 skipped blocks, ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% unique exits).`
+                ? `Counts represent same-denomination public Forwarder transfers (NOT unique people; includes ${state.anonymityStats.includesProjectTxCount ?? 4} transfers from this project). Continuous scan #${state.anonymityStats.fromBlock}..#${state.anonymityStats.toBlock} (lag ${state.anonymityStats.gapBlocks ?? 0} blocks, ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% unique exits).`
                 : `Address-free Forwarder transfer histogram · 0 user addresses.`
             }
           </p>
@@ -706,6 +714,27 @@ export function renderLiveSendView(
 
   bindSampleHeroEvents(container, state.sampleHero, onRerender, onOpenClaim);
   bindTrackChallengeEvents(container, state.trackChallenge, onRerender);
+
+  // Dynamically check whether a live non-passphrase judge packet has already been fully claimed (P1-3)
+  if (
+    opts.wasmReady !== false &&
+    !state.sampleHero.judgeStatusChecked &&
+    hasLiveJudgePacket(JUDGE_LIVE_PACKET) &&
+    !JUDGE_LIVE_PACKET.passphraseProtected &&
+    typeof fetch === "function"
+  ) {
+    state.sampleHero.judgeStatusChecked = true;
+    void inspectLivePacket(JUDGE_LIVE_PACKET.liveFragment, { workerUrl: workerUrl || DEFAULT_LIVE_WORKER_URL })
+      .then(inspected => {
+        if (inspected.nullifierSource === "worker" && inspected.shares.every(s => s.claimed)) {
+          state.sampleHero.judgeAllClaimed = true;
+          onRerender();
+        }
+      })
+      .catch(() => {
+        // leave judge button intact if check fails
+      });
+  }
 
   // Dynamically load live 35-asset BSC list from /configuration/all once in background
   if (!state.assetsLoaded && typeof fetch === "function") {

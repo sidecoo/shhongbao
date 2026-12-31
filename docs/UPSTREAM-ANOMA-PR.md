@@ -2,7 +2,8 @@
 
 - **Target Repository:** `https://github.com/anoma/anoma-app-sdk`
 - **Target Branch:** `main`
-- **Related Issue:** [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88)
+- **Fork Patch Commit:** [`boowenchen/anoma-app-sdk@d598301`](https://github.com/boowenchen/anoma-app-sdk/commit/d598301) (linked in Issue #88 & PR #90 comments)
+- **Related Issue:** [anoma/anoma-app-sdk#88](https://github.com/anoma/anoma-app-sdk/issues/88) ([Heliax reply comment ↗](https://github.com/anoma/anoma-app-sdk/issues/88#issuecomment-7957984476))
 - **Verified Against Upstream `main` on:** `2026-12-30`
   - Confirmed `PR #90` (`docs: balance example on sdk v2`, opened 2026-12-22 by `euharrison`) resolved the `examples/balance` docs/imports but **did not touch `arm-bindings/bundled/index.ts`**.
   - Upstream `arm-bindings/bundled/index.ts` on `main` still calls `await initAsync({ module_or_path: wasmUrl })` where `wasmUrl` is a `file:` URL under Node.js, causing `initSdk()` to throw in Node.js 22/24 and Vitest.

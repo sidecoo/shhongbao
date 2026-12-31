@@ -419,7 +419,7 @@ describe("compact URL #fragment manifest (zero-backend Live links)", () => {
         createdAt: 1797690000,
         parentNullifier: actualParentNf,
         shares,
-        message: "Year of the Horse",
+        message: "Year of the Goat",
       });
       expect(classifyFragment(frag)).toBe("v2-direct");
       if (N === 4) expect(frag.length).toBeLessThan(360);
@@ -428,14 +428,14 @@ describe("compact URL #fragment manifest (zero-backend Live links)", () => {
       const decoded = decodeCompactFragment(frag);
       expect(decoded.N).toBe(N);
       expect(decoded.total).toBe(total);
-      expect(decoded.message).toBe("Year of the Horse");
+      expect(decoded.message).toBe("Year of the Goat");
       expect(decoded.shares).toEqual(shares);
     }
   });
 
   it("encrypts and unlocks passphrase-protected v2p links, rejecting wrong passphrases", () => {
     const SLink = randomSeed();
-    const pw = "horse-2026";
+    const pw = "goat-2027";
     const SEff = passphraseSeed(SLink, pw);
     const wrap = draftLiveWrap({
       logic,

@@ -13,10 +13,12 @@ import type { StorageLike } from "./lock.js";
  * - Requires a Secure Context (`window.isSecureContext`).
  * - Evaluates the standard WebAuthn `prf` extension with a domain-separated 32-byte salt and
  *   stretches the 32-byte authenticator output through HKDF-SHA256 to derive an Anoma `UserKeyring`.
- * - Persists ONLY the non-secret credential ID + public Pay Address in localStorage so returning users
- *   unlock with FaceID / TouchID / Windows Hello.
- * - Fails gracefully when a browser/authenticator does not support PRF so callers seamlessly fall back
- *   to an instant local Browser Shielded Identity.
+ * - Persists ONLY the non-secret credential ID + public Pay Address in localStorage; the PRF-derived
+ *   seed stays strictly in browser memory (never written to localStorage) and is re-derived on demand
+ *   via FaceID / TouchID / Windows Hello.
+ * - Supports recovering an existing discoverable Passkey after clearing browser storage or switching
+ *   devices (`discoverExistingPasskeyIdentity`), and fails gracefully on unsupported/cancelled prompts
+ *   so callers can seamlessly switch to an instant local shielded pocket.
  */
 
 export const PASSKEY_META_KEY = "shhongbao.live.passkey.v1";
@@ -145,6 +147,88 @@ export interface PasskeyRuntimeDeps {
   credentials?: Pick<CredentialsContainer, "create" | "get">;
   store?: StorageLike | null;
   randomBytes?: (n: number) => Uint8Array;
+  /** When true and no local credential ID is stored, tries a discoverable `get()` before creating a new Passkey. */
+  tryDiscoverExisting?: boolean;
+}
+
+/**
+ * Explicitly recovers an existing discoverable Shhongbao Passkey on a new device or after clearing
+ * browser storage (calls `navigator.credentials.get()` without `allowCredentials`).
+ */
+export async function discoverExistingPasskeyIdentity(deps: PasskeyRuntimeDeps = {}): Promise<PasskeyDeriveResult> {
+  const secure = deps.isSecureContext ?? (typeof window !== "undefined" ? window.isSecureContext : false);
+  if (!secure) {
+    return {
+      ok: false,
+      reason: "insecure_context",
+      message: "Passkey requires HTTPS (or localhost). Falling back to local shielded identity.",
+    };
+  }
+  const creds = deps.credentials ?? (typeof navigator !== "undefined" ? navigator.credentials : undefined);
+  if (!creds || typeof creds.get !== "function") {
+    return {
+      ok: false,
+      reason: "webauthn_unavailable",
+      message: "WebAuthn is not available in this browser.",
+    };
+  }
+  const rand =
+    deps.randomBytes ??
+    ((n: number) => {
+      const b = new Uint8Array(n);
+      globalThis.crypto.getRandomValues(b);
+      return b;
+    });
+  const store = deps.store !== undefined ? deps.store : defaultStorage();
+  const prfSaltBuf = toArrayBuffer(PASSKEY_PRF_SALT);
+
+  try {
+    const assertion = (await creds.get({
+      publicKey: {
+        challenge: toArrayBuffer(rand(32)),
+        userVerification: "required",
+        extensions: { prf: { eval: { first: prfSaltBuf } } } as AuthenticationExtensionsClientInputs,
+      },
+    })) as PublicKeyCredential | null;
+
+    if (!assertion || !assertion.rawId) {
+      return { ok: false, reason: "cancelled", message: "No existing Shhongbao Passkey was selected." };
+    }
+    const prfBytes = extractPrfBytes(assertion);
+    if (!prfBytes || prfBytes.byteLength < 16) {
+      return {
+        ok: false,
+        reason: "prf_unsupported",
+        message: "This authenticator did not return WebAuthn PRF output.",
+      };
+    }
+    const credIdB64Url = base64url.encode(new Uint8Array(assertion.rawId));
+    const derived = deriveAnomaKeyringFromPrf(prfBytes);
+    saveStoredPasskeyMeta(
+      {
+        v: 1,
+        credentialIdB64Url: credIdB64Url,
+        payAddress: derived.payAddress,
+        createdAt: Math.floor(Date.now() / 1000),
+      },
+      store,
+    );
+    return {
+      ok: true,
+      mode: "unlocked",
+      credentialIdB64Url: credIdB64Url,
+      ...derived,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "NotAllowedError") {
+      return { ok: false, reason: "cancelled", message: "Passkey prompt was cancelled." };
+    }
+    return {
+      ok: false,
+      reason: "error",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 /**
@@ -217,6 +301,14 @@ export async function unlockOrCreatePasskeyIdentity(deps: PasskeyRuntimeDeps = {
       }
       // If saved credential was removed from device keychain, fall through to creating a fresh one
       clearStoredPasskeyMeta(store);
+    }
+  }
+
+  // 1b. Optionally attempt discoverable Passkey recovery (e.g. after clearing browser storage or on a new device)
+  if (!existing && deps.tryDiscoverExisting) {
+    const recovered = await discoverExistingPasskeyIdentity({ ...deps, store, randomBytes: rand });
+    if (recovered.ok || recovered.reason === "cancelled") {
+      return recovered;
     }
   }
 

@@ -74,6 +74,8 @@ export async function mergeNullifiers(
     toBlock?: number;
     secondaryRpcVerified?: boolean;
     secondaryRpcBlock?: number | null;
+    chainHead?: number | null;
+    gapBlocks?: number | null;
     now?: number;
   } = {},
 ): Promise<{ snapshot: NullifierSnapshot; added: number }> {
@@ -87,16 +89,26 @@ export async function mergeNullifiers(
       added++;
     }
   }
+  const nextToBlock = Math.max(current.toBlock, meta.toBlock ?? current.toBlock);
+  const nextChainHead = meta.chainHead !== undefined ? meta.chainHead : (current.chainHead ?? null);
+  const computedGap =
+    meta.gapBlocks !== undefined
+      ? meta.gapBlocks
+      : nextChainHead !== null && nextToBlock > 0
+        ? Math.max(0, nextChainHead - nextToBlock)
+        : (current.gapBlocks ?? null);
   const snapshot: NullifierSnapshot = {
     v: 1,
     chainId: meta.chainId ?? current.chainId,
     protocolAdapter: meta.protocolAdapter ?? current.protocolAdapter,
     fromBlock: meta.fromBlock ?? current.fromBlock,
-    toBlock: Math.max(current.toBlock, meta.toBlock ?? current.toBlock),
+    toBlock: nextToBlock,
     updatedAt: meta.now ?? Math.floor(Date.now() / 1000),
     nullifiers: [...set].sort(),
     secondaryRpcVerified: meta.secondaryRpcVerified ?? current.secondaryRpcVerified,
     secondaryRpcBlock: meta.secondaryRpcBlock !== undefined ? meta.secondaryRpcBlock : current.secondaryRpcBlock,
+    ...(nextChainHead !== null ? { chainHead: nextChainHead } : {}),
+    ...(computedGap !== null ? { gapBlocks: computedGap } : {}),
     advisory: ADVISORY_NOTICE,
   };
   await kv.put(NULLIFIER_SNAPSHOT_KEY, JSON.stringify(snapshot));
@@ -165,8 +177,10 @@ export interface SyncRpcOptions {
   primaryRpcUrl: string;
   /** Independent secondary RPC for dual-RPC finality & divergence verification (fail-closed if unavailable/diverged). */
   secondaryRpcUrl?: string;
-  /** Optional third fallback RPC for eth_getLogs if primary rate-limits after dual-RPC tip agreement. */
+  /** Optional third fallback RPC for eth_getLogs if primary/secondary rate-limit after dual-RPC tip agreement. */
   fallbackRpcUrl?: string;
+  /** Optional archive-capable RPC fallback for deep historical catch-up. */
+  archiveRpcUrl?: string;
   protocolAdapter?: string;
   chainId?: number;
   /** Required confirmation lag below min(primaryHead, secondaryHead). Defaults to 15 blocks (SHB-H03). */
@@ -286,9 +300,10 @@ export async function syncNullifiersFromRpc(opts: SyncRpcOptions): Promise<SyncR
   }
 
   // Confirmed head strictly trails both RPCs by confirmationLag (default 15 BSC blocks).
-  const confirmedHead = Math.max(0, Math.min(primaryHead, secondaryRpcBlock) - confirmationLag);
+  const chainHead = Math.min(primaryHead, secondaryRpcBlock);
+  const confirmedHead = Math.max(0, chainHead - confirmationLag);
 
-  // Seed verified historical BSC Mainnet nullifiers (1,531 nullifiers through 2026-12-30, incl. 12/19 claims)
+  // Seed verified historical BSC Mainnet nullifiers (1,568 nullifiers through 2026-12-31, incl. 12/19 claims)
   // once durable storage is initialized on real BSC Mainnet, so 12/19 & prior claims are permanently preserved.
   const isProdBsc =
     chainId === 56 &&
@@ -305,6 +320,8 @@ export async function syncNullifiersFromRpc(opts: SyncRpcOptions): Promise<SyncR
       toBlock: HISTORICAL_NULLIFIERS_TO_BLOCK,
       secondaryRpcVerified: true,
       secondaryRpcBlock,
+      chainHead,
+      gapBlocks: Math.max(0, chainHead - HISTORICAL_NULLIFIERS_TO_BLOCK),
       now: nowVal,
     });
     existing = seeded.snapshot;
@@ -312,12 +329,30 @@ export async function syncNullifiersFromRpc(opts: SyncRpcOptions): Promise<SyncR
   }
 
   if (existing.toBlock > 0 && confirmedHead <= existing.toBlock) {
+    const realGap = Math.max(0, chainHead - existing.toBlock);
+    if (existing.chainHead !== chainHead || existing.gapBlocks !== realGap) {
+      const refreshed = await mergeNullifiers(opts.kv, [], {
+        chainId,
+        protocolAdapter,
+        fromBlock: existing.fromBlock,
+        toBlock: existing.toBlock,
+        secondaryRpcVerified: true,
+        secondaryRpcBlock,
+        chainHead,
+        gapBlocks: realGap,
+        now: nowVal,
+      });
+      existing = refreshed.snapshot;
+    }
     return {
       status: seededAdded > 0 ? "synced" : "up-to-date",
       committed: seededAdded > 0,
       fromBlock: existing.fromBlock,
       toBlock: existing.toBlock,
       confirmedHead,
+      chainHead,
+      gapBlocks: realGap,
+      chunksPersisted: 0,
       addedNullifiers: seededAdded,
       totalNullifiers: existing.nullifiers.length,
       secondaryRpcVerified: true,
@@ -326,7 +361,7 @@ export async function syncNullifiersFromRpc(opts: SyncRpcOptions): Promise<SyncR
     };
   }
 
-  const rpcCandidates = [opts.primaryRpcUrl, opts.secondaryRpcUrl, opts.fallbackRpcUrl].filter(
+  const rpcCandidates = [opts.primaryRpcUrl, opts.secondaryRpcUrl, opts.fallbackRpcUrl, opts.archiveRpcUrl].filter(
     (u): u is string => Boolean(u),
   );
 
@@ -363,40 +398,70 @@ export async function syncNullifiersFromRpc(opts: SyncRpcOptions): Promise<SyncR
         : Math.max(0, confirmedHead - maxSpan + 1);
 
   let nextFrom = firstFrom;
-  const extracted: string[] = [];
-  let lastScannedTo = cursorTo;
+  let totalAdded = seededAdded;
+  let chunksPersisted = 0;
+  let latestSnap = existing;
 
-  for (let chunk = 0; chunk < maxChunks && nextFrom <= confirmedHead; chunk++) {
-    const chunkTo = Math.min(confirmedHead, nextFrom + maxSpan - 1);
-    const logs = await fetchChunkLogs(nextFrom, chunkTo);
-    for (const log of logs) {
-      if (Array.isArray(log?.topics) && log.topics.length > 0 && normalizeHex32(log.topics[0] ?? "") !== normTopic) {
-        continue;
+  try {
+    for (let chunk = 0; chunk < maxChunks && nextFrom <= confirmedHead; chunk++) {
+      const chunkTo = Math.min(confirmedHead, nextFrom + maxSpan - 1);
+      const logs = await fetchChunkLogs(nextFrom, chunkTo);
+      const chunkExtracted: string[] = [];
+      for (const log of logs) {
+        if (Array.isArray(log?.topics) && log.topics.length > 0 && normalizeHex32(log.topics[0] ?? "") !== normTopic) {
+          continue;
+        }
+        if (typeof log?.data === "string") chunkExtracted.push(...decodeActionExecutedNullifiers(log.data));
       }
-      if (typeof log?.data === "string") extracted.push(...decodeActionExecutedNullifiers(log.data));
+      // Persist EVERY completed chunk immediately to durable storage so a later chunk failure NEVER discards earlier progress!
+      const merged = await mergeNullifiers(opts.kv, chunkExtracted, {
+        chainId,
+        protocolAdapter,
+        fromBlock: latestSnap.fromBlock > 0 ? latestSnap.fromBlock : firstFrom,
+        toBlock: chunkTo,
+        secondaryRpcVerified: true,
+        secondaryRpcBlock,
+        chainHead,
+        gapBlocks: Math.max(0, chainHead - chunkTo),
+        now: nowVal,
+      });
+      latestSnap = merged.snapshot;
+      totalAdded += merged.added;
+      chunksPersisted++;
+      nextFrom = chunkTo + 1;
     }
-    lastScannedTo = chunkTo;
-    nextFrom = chunkTo + 1;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const realGap = Math.max(0, chainHead - latestSnap.toBlock);
+    return {
+      status: "degraded",
+      committed: chunksPersisted > 0 || seededAdded > 0,
+      reason: `chunk sync interrupted after ${chunksPersisted} persisted chunk(s): ${errMsg}`,
+      fromBlock: firstFrom,
+      toBlock: latestSnap.toBlock,
+      confirmedHead,
+      chainHead,
+      gapBlocks: realGap,
+      chunksPersisted,
+      addedNullifiers: totalAdded,
+      totalNullifiers: latestSnap.nullifiers.length,
+      secondaryRpcVerified: true,
+      secondaryRpcBlock,
+      divergenceBlocks,
+    };
   }
-
-  const { snapshot, added } = await mergeNullifiers(opts.kv, extracted, {
-    chainId,
-    protocolAdapter,
-    fromBlock: existing.fromBlock > 0 ? existing.fromBlock : firstFrom,
-    toBlock: lastScannedTo,
-    secondaryRpcVerified: true,
-    secondaryRpcBlock,
-    now: nowVal,
-  });
 
   return {
     status: "synced",
-    committed: true,
+    committed: chunksPersisted > 0 || seededAdded > 0,
     fromBlock: firstFrom,
-    toBlock: lastScannedTo,
+    toBlock: latestSnap.toBlock,
     confirmedHead,
-    addedNullifiers: added + seededAdded,
-    totalNullifiers: snapshot.nullifiers.length,
+    chainHead,
+    gapBlocks: Math.max(0, chainHead - latestSnap.toBlock),
+    chunksPersisted,
+    addedNullifiers: totalAdded,
+    totalNullifiers: latestSnap.nullifiers.length,
     secondaryRpcVerified: true,
     secondaryRpcBlock,
     divergenceBlocks,

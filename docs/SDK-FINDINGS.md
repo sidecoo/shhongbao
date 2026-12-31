@@ -96,17 +96,17 @@ Also observed: `@anomaorg/arm-bindings/package.json` specifies `"main": "./index
 
 ---
 
-## 4. What Works Offline vs. Heliax Credential Gate **[ran]** **[docs]**
+## 4. Offline Capabilities vs. Live v2 Public Endpoints **[ran]** **[docs]**
 
 - **Works 100% offline with SDK 2.0.1:**
   - Seed-derived keyrings (`createUserKeyringFromIkm(ikm, "anoma-pay:keyring-seed")`) without passkeys.
   - Pay Address round-trip encoding (184 chars).
   - Multi-receiver `ParametersDraftResolver` + `PayloadBuilder.withAuthorization` (8-resource packet built in ~25 ms, 7.4 KB JSON; 3-resource claim in 2.8 KB).
   - Deterministic nullifiers: double-spending the same share yields the identical nullifier.
-- **Requires Heliax credentials:**
-  - `https://pay.prod.heliax.app` and `https://galileo.prod.heliax.app` resolve (CloudFront → AWS ALB) but return empty 404 on `/health` and `/api/v1/configuration/all` without issued credentials.
-  - Legacy doc hostnames (`*.anoma.money`) return NXDOMAIN.
-  - Credential request emailed to Heliax (`harrison@heliax.dev`, CC `pedro@heliax.dev`) alongside GitHub Issue #88.
+- **Live v2 Production Endpoints (Zero Credentials Required, Verified 2026-12-19 → 2026-12-31):**
+  - `https://pay.v2.prod.heliax.app` and `https://galileo.v2.prod.heliax.app` are publicly accessible without API keys or credentials (35 live `feeEnabled: true` BSC assets verified via `GET /configuration/all`; 6 full-lifecycle BSC Mainnet transactions settled in `evidence.json`).
+  - Historical note (2026-12-18): the older v1 hostnames (`pay.prod.heliax.app`, `galileo.prod.heliax.app`, and `*.anoma.money`) returned 404/NXDOMAIN; the v2 hostnames and Galileo header contract were subsequently confirmed via public GitHub Issue #88 and Heliax PR #90.
+  - Our minimal Node.js `file:` WASM loading patch is published on [`boowenchen/anoma-app-sdk@d598301`](https://github.com/boowenchen/anoma-app-sdk/commit/d598301) and linked in Issue #88 & PR #90.
 
 ---
 

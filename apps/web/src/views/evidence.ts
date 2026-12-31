@@ -127,7 +127,7 @@ export function renderEvidenceView(container: HTMLElement): void {
           <div class="kv-pair"><span class="kv-key">Measured public benchmark</span><span class="kv-val"><a href="https://bscscan.com/tx/${esc(BSC_EMPIRICAL_DATA.examplePacket.txHash)}" target="_blank" rel="noopener noreferrer" class="mono">AgcRedPackets #1 ↗</a></span></div>
           <div class="kv-pair"><span class="kv-key">Public claims on #1 alone</span><span class="kv-val">${BSC_EMPIRICAL_DATA.examplePacket.shares.toLocaleString()} public addresses &amp; amounts</span></div>
           <div class="kv-pair"><span class="kv-key">Shhongbao shielded claim exposure</span><span class="kv-val" style="color:var(--emerald);">0 recipient addresses · 0 BNB gas</span></div>
-          <div class="kv-pair"><span class="kv-key">Worker continuous durable sync</span><span class="kv-val" style="color:var(--emerald);">SQLite Durable Object · 0 skipped blocks</span></div>
+          <div class="kv-pair"><span class="kv-key">Worker continuous durable sync</span><span class="kv-val" style="color:var(--emerald);">SQLite Durable Object · per-chunk cursor</span></div>
         </div>
       </div>
     </section>

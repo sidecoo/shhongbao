@@ -5,8 +5,10 @@
  * Zero private keys, read-only against public BNB Smart Chain RPCs & deployed Worker:
  * 1. Independently fetches and verifies every Shhongbao BSC Mainnet tx receipt in evidence.json.
  * 2. Compares against the measured public BSC red-packet baseline (AgcRedPackets #1).
- * 3. Verifies our live Worker's continuous durable nullifier cursor & 0-block-gap transfer stats.
- * 4. Prints a machine-verifiable exposure comparison table and exits 0 only if all proofs pass.
+ * 3. Strictly verifies our live Worker is non-degraded (`degraded === false`, `source === "live-rpc"`),
+ *    within <= 300 blocks of the live BSC chain head (independently verified against BSC RPC), and
+ *    retains 100% of verified evidence nullifiers across cold restarts.
+ * 4. Prints a machine-verifiable exposure comparison table and exits 0 ONLY if all proofs pass.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -19,11 +21,13 @@ const PA = "0x96f77c57a9fd3c3bd9fa249ded3d81335bfd053b";
 const FWD = "0x4902fdf89caa9f5957892367fe6ef2fa65daa607";
 const ACTION_TOPIC = "0x4ce7c1102060be4f28b229199140fdd5112d4214fe9541bc9b23541e4592cc32";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const MAX_ALLOWED_GAP_BLOCKS = 300;
 const WORKER_URL = process.env.SHHONGBAO_WORKER_URL || "https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev";
 const RPCS = [
   "https://bsc-dataseed.bnbchain.org",
-  "https://bsc-rpc.publicnode.com",
   "https://bsc-dataseed1.defibit.io",
+  "https://bsc-rpc.publicnode.com",
+  "https://56.rpc.thirdweb.com",
 ];
 
 async function rpc(method, params = []) {
@@ -42,12 +46,12 @@ async function rpc(method, params = []) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (json.error) throw new Error(json.error.message || "RPC error");
-      if (json.result !== undefined) return json.result;
+      if (json.result !== undefined && json.result !== null) return json.result;
     } catch (err) {
       lastErr = err;
     }
   }
-  throw lastErr || new Error(`All BSC RPCs failed for ${method}`);
+  throw lastErr || new Error(`All BSC RPCs failed or returned null for ${method}`);
 }
 
 function decodeActionCounts(dataHex) {
@@ -150,14 +154,19 @@ if (baselineTx) {
   }
 }
 
-// Verify live Cloudflare Worker persistent state & 0-gap continuous cursor
-const [healthRes, statsRes, nfRes] = await Promise.all([
+// Independently query live BSC chain head and live Worker endpoints
+const [liveHeadHex, healthRes, statsRes, nfRes] = await Promise.all([
+  rpc("eth_blockNumber", []),
   fetch(`${WORKER_URL}/health`).then((r) => r.json()),
   fetch(`${WORKER_URL}/anonymity-stats`).then((r) => r.json()),
   fetch(`${WORKER_URL}/nullifiers`).then((r) => r.json()),
 ]);
+const liveChainHead = Number(BigInt(liveHeadHex));
 const workerNfSet = new Set(nfRes.nullifiers || []);
 const retainedCount = allVerifiedNullifiers.filter((nf) => workerNfSet.has(nf)).length;
+
+const measuredNfLag = healthRes.syncedToBlock > 0 ? Math.max(0, liveChainHead - Number(healthRes.syncedToBlock)) : Infinity;
+const measuredStatsLag = statsRes.toBlock > 0 ? Math.max(0, liveChainHead - Number(statsRes.toBlock)) : Infinity;
 
 console.log("Live Exposure Comparison (Public BSC Red Packets vs. Shhongbao on AnomaPay):");
 console.table([
@@ -177,20 +186,47 @@ console.table([
 
 console.log("Live Persistent Worker Verification:");
 console.log(`  Endpoint:        ${WORKER_URL}`);
+console.log(`  Live BSC Head:   #${liveChainHead}`);
 console.log(`  Version/Storage: v${healthRes.version} (${healthRes.storageBackend})`);
-console.log(`  Nullifiers:      ${healthRes.nullifierCount} synced through block #${healthRes.syncedToBlock} (secondaryRpcVerified=${healthRes.secondaryRpcVerified})`);
+console.log(`  Nullifiers:      ${healthRes.nullifierCount} synced through block #${healthRes.syncedToBlock} (measuredLag=${measuredNfLag} blks, secondaryRpcVerified=${healthRes.secondaryRpcVerified})`);
 console.log(`  12/19 Retention: ${retainedCount}/${allVerifiedNullifiers.length} verified mainnet nullifiers retained across cold restarts`);
-console.log(`  Transfer Stats:  ${statsRes.metricLabel} = ${statsRes.totalEvents} txs (block #${statsRes.fromBlock}..#${statsRes.toBlock}, gapBlocks=${statsRes.gapBlocks}, includesProjectTxCount=${statsRes.includesProjectTxCount})`);
+console.log(`  Transfer Stats:  ${statsRes.metricLabel} = ${statsRes.totalEvents} txs (block #${statsRes.fromBlock}..#${statsRes.toBlock}, source=${statsRes.source}, degraded=${statsRes.degraded}, reportedGap=${statsRes.gapBlocks}, measuredLag=${measuredStatsLag} blks, includesProjectTxCount=${statsRes.includesProjectTxCount})`);
 console.log(`  Public Baseline: ${baselineSummary}`);
 
-const elapsedSec = ((Date.now() - t0) / 1000).toFixed(2);
+const failures = [];
 if (shieldedExposedRecipients !== 0) {
-  console.error("\nFAIL: Pure shielded txs unexpectedly exposed recipient addresses.");
-  process.exit(1);
+  failures.push(`Pure shielded txs unexpectedly exposed ${shieldedExposedRecipients} recipient address(es).`);
 }
-if (!healthRes.ok || !healthRes.secondaryRpcVerified || statsRes.gapBlocks !== 0 || retainedCount !== allVerifiedNullifiers.length) {
-  console.error("\nFAIL: Worker persistence or zero-gap verification did not meet release bar.");
+if (!healthRes.ok) {
+  failures.push(`Worker /health ok=${healthRes.ok}.`);
+}
+if (!healthRes.secondaryRpcVerified) {
+  failures.push(`Worker secondaryRpcVerified=${healthRes.secondaryRpcVerified}.`);
+}
+if (statsRes.degraded !== false) {
+  failures.push(`Worker /anonymity-stats degraded=${statsRes.degraded} (expected false).`);
+}
+if (statsRes.source !== "live-rpc") {
+  failures.push(`Worker /anonymity-stats source=${statsRes.source} (expected "live-rpc").`);
+}
+if (typeof statsRes.gapBlocks !== "number" || !Number.isFinite(statsRes.gapBlocks) || statsRes.gapBlocks > MAX_ALLOWED_GAP_BLOCKS) {
+  failures.push(`Worker /anonymity-stats gapBlocks=${statsRes.gapBlocks} exceeds max ${MAX_ALLOWED_GAP_BLOCKS}.`);
+}
+if (measuredStatsLag > MAX_ALLOWED_GAP_BLOCKS) {
+  failures.push(`Independently measured /anonymity-stats lag=${measuredStatsLag} blocks behind live BSC head #${liveChainHead} (> ${MAX_ALLOWED_GAP_BLOCKS}).`);
+}
+if (measuredNfLag > MAX_ALLOWED_GAP_BLOCKS) {
+  failures.push(`Independently measured /nullifiers lag=${measuredNfLag} blocks behind live BSC head #${liveChainHead} (> ${MAX_ALLOWED_GAP_BLOCKS}).`);
+}
+if (retainedCount !== allVerifiedNullifiers.length) {
+  failures.push(`Nullifier retention mismatch: ${retainedCount}/${allVerifiedNullifiers.length} retained.`);
+}
+
+const elapsedSec = ((Date.now() - t0) / 1000).toFixed(2);
+if (failures.length > 0) {
+  console.error("\nFAIL: Live privacy proof & Worker release bar checks failed:");
+  for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
 
-console.log(`\nPASS: All BSC Mainnet privacy proofs & durable Worker invariants verified in ${elapsedSec}s.\n`);
+console.log(`\nPASS: All BSC Mainnet privacy proofs & live durable Worker invariants verified in ${elapsedSec}s.\n`);

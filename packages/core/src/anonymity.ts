@@ -38,7 +38,9 @@ export interface AnonymityStatsSnapshot {
   metricLabel?: string;
   /** Number of our own project's public wrap/unwrap transfers included in the historical baseline (4 on BSC). */
   includesProjectTxCount?: number;
-  /** Number of skipped blocks between historical baseline and live cursor (always 0 with continuous cursor). */
+  /** Verified BSC chain head block at the time of this snapshot. */
+  chainHead?: number;
+  /** Real measured block lag (`Math.max(0, chainHead - toBlock)`) behind verified chain head. */
   gapBlocks?: number;
   /** Active persistence layer ("durable-object-sqlite" | "kv" | "memory"). */
   storageBackend?: string;
@@ -63,29 +65,29 @@ export interface AnonymityStatsSnapshot {
 
 /**
  * Verified address-free historical BSC Mainnet AnomaPay Forwarder (`0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607`)
- * USDT/USDC Same-Denomination Public Transfers baseline across BSC blocks 134,526,724 -> 142,325,500
- * (258 real wraps/unwraps across 714 verified V2 txs; includes 4 from this project; 0 user addresses).
+ * USDT/USDC Same-Denomination Public Transfers baseline across BSC blocks 134,526,724 -> 142,464,710
+ * (274 real wraps/unwraps verified on-chain through 2026-12-31; includes 4 from this project; 0 user addresses).
  * Standard buckets include exact denominations, the +0.05 wrap buffer, and fee-netted unwraps within <= 0.025 USDT/USDC.
  */
 export const HISTORICAL_BSC_FORWARDER_SNAPSHOT = Object.freeze({
-  capturedAt: "2026-12-30",
+  capturedAt: "2026-12-31",
   chainId: 56 as const,
   forwarder: LIVE_BSC_PINS.forwarder,
   fromBlock: 134_526_724,
-  toBlock: 142_325_500,
-  totalWraps: 110,
-  totalUnwraps: 148,
-  totalEvents: 258,
-  nonStandardEvents: 177,
+  toBlock: 142_464_710,
+  totalWraps: 119,
+  totalUnwraps: 155,
+  totalEvents: 274,
+  nonStandardEvents: 187,
   uniqueUnwrapK1Count: 68,
   uniqueUnwrapK1Pct: 45.9,
   includesProjectTxCount: 4,
   buckets: Object.freeze([
     { bucket: "0.50", amountWei: "500000000000000000", wrapCount: 2, unwrapCount: 3, k: 5 },
     { bucket: "1.00", amountWei: "1000000000000000000", wrapCount: 11, unwrapCount: 39, k: 50 },
-    { bucket: "2.00", amountWei: "2000000000000000000", wrapCount: 3, unwrapCount: 9, k: 12 },
+    { bucket: "2.00", amountWei: "2000000000000000000", wrapCount: 3, unwrapCount: 13, k: 16 },
     { bucket: "5.00", amountWei: "5000000000000000000", wrapCount: 1, unwrapCount: 6, k: 7 },
-    { bucket: "10.00", amountWei: "10000000000000000000", wrapCount: 2, unwrapCount: 5, k: 7 },
+    { bucket: "10.00", amountWei: "10000000000000000000", wrapCount: 2, unwrapCount: 7, k: 9 },
     { bucket: "20.00", amountWei: "20000000000000000000", wrapCount: 0, unwrapCount: 0, k: 0 },
   ] as readonly AnonymityBucketCount[]),
 });

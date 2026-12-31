@@ -7,7 +7,13 @@ import { createInitialLiveSendState, renderLiveSendView } from "./views/live-sen
 import { createInitialLiveClaimState, renderLiveClaimView } from "./views/live-claim.js";
 import { createInitialVisibilityState, renderVisibilityView } from "./views/visibility.js";
 import { renderEvidenceView } from "./views/evidence.js";
-import { inspectLivePacket, DEFAULT_LIVE_WORKER_URL } from "./live/live-engine.js";
+import {
+  inspectLivePacket,
+  DEFAULT_LIVE_WORKER_URL,
+  fetchWorkerSyncFooterStatus,
+  formatFooterSyncStatus,
+  type WorkerSyncFooterStatus,
+} from "./live/live-engine.js";
 import { loadInitialLocale, saveLocale, t, type Locale } from "./i18n/index.js";
 import { announce, esc } from "./ui-helpers.js";
 
@@ -31,6 +37,27 @@ let currentRoute: RouteId = "send";
 let bootError: string | null = null;
 let booted = false;
 let inspectSeq = 0;
+let workerFooterStatus: WorkerSyncFooterStatus = {
+  state: "loading",
+  toBlock: null,
+  gapBlocks: null,
+  source: "loading",
+};
+let workerStatusTimer: ReturnType<typeof setInterval> | null = null;
+
+async function refreshFooterWorkerStatus(): Promise<void> {
+  if (typeof fetch !== "function") return;
+  try {
+    workerFooterStatus = await fetchWorkerSyncFooterStatus(engine.config.workerUrl || DEFAULT_LIVE_WORKER_URL);
+    const el = document.getElementById("footer-sync-status");
+    if (el) {
+      el.textContent = `PA v2.0.2: 0x96F77C…053b · ${formatFooterSyncStatus(workerFooterStatus)}`;
+      el.dataset.syncState = workerFooterStatus.state;
+    }
+  } catch {
+    workerFooterStatus = { state: "degraded", toBlock: null, gapBlocks: null, source: "unavailable" };
+  }
+}
 
 if (typeof document !== "undefined") {
   document.documentElement.lang = locale;
@@ -203,7 +230,7 @@ function renderShell(): void {
       <div class="footer-inner">
         <span><strong>Shhongbao</strong> · ${esc(isLive ? t(locale, "footerModeLive") : t(locale, "footerModeSim"))} · <a href="https://youtu.be/hlk9t-Od8is" target="_blank" rel="noopener noreferrer">Demo Video ↗</a> · <a href="https://github.com/sidecoo/shhongbao" target="_blank" rel="noopener noreferrer">GitHub ↗</a> · <a href="/llms.txt">llms.txt</a></span>
         <div class="footer-mode-strip">
-          <span class="mono">PA v2.0.2: 0x96F77C…053b · Durable Sync (0 Gap)</span>
+          <span id="footer-sync-status" class="mono" data-sync-state="${esc(workerFooterStatus.state)}">PA v2.0.2: 0x96F77C…053b · ${esc(formatFooterSyncStatus(workerFooterStatus))}</span>
           <button type="button" id="quick-mode-toggle-btn" class="btn btn-sm">
             ${esc(isLive ? t(locale, "footerSwitchSim") : t(locale, "footerSwitchLive"))}
           </button>
@@ -282,6 +309,7 @@ function renderShell(): void {
     };
     dialog?.close();
     announce(`Mode switched to ${mode === "live" ? "Live BSC Mainnet (Permit2)" : "Offline Sandbox"}.`);
+    void refreshFooterWorkerStatus();
     renderShell();
   });
 
@@ -342,6 +370,12 @@ async function boot(): Promise<void> {
   currentRoute = initial.route;
   // Paint festive consumer hero & UI immediately on frame 1 (before WASM resolves)
   renderShell();
+  void refreshFooterWorkerStatus();
+  if (!workerStatusTimer && typeof setInterval === "function") {
+    workerStatusTimer = setInterval(() => {
+      void refreshFooterWorkerStatus();
+    }, 60_000);
+  }
   try {
     await engine.init();
     engine.config.mode = initial.capturedFragment && !initial.isCompactLive ? "simulated" : "live";

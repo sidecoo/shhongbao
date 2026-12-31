@@ -1,7 +1,7 @@
-# Independent Red-Team Security Audit & Gate 4 Remediation Report
+# Internal Red-Team Security Review & Remediation Report
 
-- **Audited Commit:** `a49cf861d651aa8a6d00ab39b39bf34ea55f5386`
-- **Audit Scope:** `packages/core`, `packages/api`, `packages/worker`, `packages/e2e`, `packages/mock-backend`, `apps/web`, and public documentation (`README.md`, `THREAT-MODEL.md`, `visibility.json`, `evidence.json`, `docs/DESIGN.md`, `docs/SDK-FINDINGS.md`)
+- **Initial Review Commit:** `a49cf861d651aa8a6d00ab39b39bf34ea55f5386` (followed by v2–v6 Live BSC & Worker hardening reviews)
+- **Review Scope:** `packages/core`, `packages/api`, `packages/worker`, `packages/e2e`, `packages/mock-backend`, `apps/web`, and public documentation (`README.md`, `THREAT-MODEL.md`, `visibility.json`, `evidence.json`, `docs/DESIGN.md`, `docs/SDK-FINDINGS.md`)
 - **Findings Summary:** `0 Critical`, `5 High`, `6 Medium`, `5 Low`, `2 Info`
 - **Remediation Status:** **5/5 High Fixed**, **6/6 Medium Fixed**, **5/5 Low Fixed**, **2/2 Info Addressed** (verified by `250/250` automated tests, `6/6` strict TypeScript typechecks, and clean static production build)
 
@@ -43,7 +43,7 @@
 
 ---
 
-## 4. Residual Architectural Boundaries (Disclosed Honestly)
+## 4. Residual Architectural Boundaries & Live Verification Status (Updated v6.1)
 
-- **Cloudflare KV Free-Tier & In-Isolate Rate Limiting:** In-isolate sliding-window rate limiting mitigates burst floods on a single edge isolate and `expirationTtl` bounds storage lifetime, while global DDoS resistance and linearizable multi-PoP write-once atomicity in high-traffic production require Cloudflare WAF Rate Limiting + Durable Objects or R2 conditional puts. Client-side link-anchored `senderPubKeyPin` guarantees that even a KV overwrite or compromised Worker cannot forge a manifest that passes verification.
-- **Live Heliax Wire Format & Mainnet Log Fixture:** `packages/api/src/serialize.ts` marks `WIRE_FORMAT_CONFIRMED = false` pending Heliax credentials (`anoma/anoma-app-sdk#88`). Before enabling live mainnet execution, the 2.0 wire format and raw BSC mainnet `ActionExecuted` event topic/ABI indexing will be verified against live responses.
+- **Cloudflare Durable Object Persistence & In-Isolate Rate Limiting:** In v6, the Worker upgraded from ephemeral/KV-only storage to a strongly consistent Cloudflare SQLite Durable Object (`SHHONGBAO_STATE`) with per-chunk cursor persistence and real measured `gapBlocks`. In-isolate sliding-window rate limiting and `expirationTtl` bound free-tier abuse; high-traffic production deployments should pair with Cloudflare WAF Rate Limiting. Client-side link-anchored `senderPubKeyPin` guarantees tamper detection regardless of storage layer.
+- **Live Heliax v2 Wire Format & Mainnet Log Verification (Resolved 2026-12-19):** Live BSC Mainnet execution against `https://pay.v2.prod.heliax.app` (zero credentials required) verified all 6 full-lifecycle `ActionExecuted` receipts (`evidence.json`) and the Galileo v2 header contract (`anoma/anoma-app-sdk#90`). The legacy `WIRE_FORMAT_CONFIRMED` flag in `packages/api/src/serialize.ts` applies only to the v1 sandbox path.

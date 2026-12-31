@@ -13,13 +13,13 @@ import {
 } from "@anomaorg/anoma-app-sdk";
 import {
   BSC_OFFICIAL_ASSETS,
+  CONSERVATIVE_ASSET_USD_PRICES,
   LIVE_BSC_BACKEND_URL,
   LIVE_BSC_PINS,
   LIVE_DECIMALS,
   LIVE_GALILEO_INDEXER_URL,
   LIVE_MAX_SHARES,
   LIVE_PERMIT_TTL_SECONDS,
-  MAX_LIVE_PACKET_UNITS,
   MAX_LIVE_SPLIT_FEE_UNITS,
   MAX_LIVE_UNWRAP_FEE_UNITS,
   UNIFORM_LIVE_SPLIT_BUFFER_UNITS,
@@ -45,6 +45,7 @@ import {
   isEncryptedRecoveryPack,
   isPauseError,
   isScreeningError,
+  maxPacketUnitsForAsset,
   mergeRemoteBscAssets,
   minShareUnitsForAsset,
   normalizeStrictEvmAddress,
@@ -86,7 +87,10 @@ import {
   loadLiveLock,
   saveBrowserIdentityRecord,
   saveLiveLock,
+  savePendingRegift,
   type LivePendingRecord,
+  type PendingRegiftRecord,
+  type StorageLike,
 } from "./lock.js";
 
 /** Default deployed self-hosted nullifier snapshot Worker (SQLite Durable Object persistence, zero per-share lookups). */
@@ -94,15 +98,125 @@ export const DEFAULT_LIVE_WORKER_URL = "https://shhongbao-worker.sidecoo-b20-gua
 
 /**
  * Uniform 0.01-aligned Step-1 wrap buffer (0.05 USDT/USDC) across all N=2..16 for stablecoins (M2 fix).
- * For non-stablecoin official assets (gold, tokenized stocks, memes), scales cleanly by token decimals.
+ * For non-stablecoin official assets (XAN, gold, tokenized stocks, memes), sizes the buffer from USD
+ * equivalent split cost (~$0.05 USD) so low-price tokens never trap Step 1 funds before Step 2 Split (P1-1 fix).
  */
 export function conservativeSplitFeeBufferWei(shareCount: number, _pad?: boolean, token?: LiveTokenPin): bigint {
   if (shareCount <= 1) return 0n;
   if (!token || token.category === "stablecoins") return UNIFORM_LIVE_SPLIT_BUFFER_UNITS;
-  if (token.decimals === 9) return 5n * (10n ** 9n);
+  const refUsd = CONSERVATIVE_ASSET_USD_PRICES[token.symbol.toUpperCase()];
+  const targetUsd = shareCount <= 4 ? 0.03 : shareCount <= 8 ? 0.045 : 0.06;
+  if (refUsd && refUsd > 0) {
+    const rawTokens = targetUsd / refUsd;
+    const scale = 10 ** Math.min(8, token.decimals);
+    const scaled = BigInt(Math.max(1, Math.ceil(rawTokens * scale)));
+    const remDec = token.decimals - Math.min(8, token.decimals);
+    const rawWei = scaled * (10n ** BigInt(remDec));
+    const q = quantumForAsset(token);
+    return ((rawWei + q - 1n) / q) * q;
+  }
+  if (token.decimals === 9) return 1_000n * (10n ** 9n);
   if (token.symbol === "XAUM" || token.symbol === "ETH") return 10n ** BigInt(Math.max(0, token.decimals - 4));
   if (token.category === "stocks" || token.symbol === "WBNB") return 5n * (10n ** BigInt(Math.max(0, token.decimals - 3)));
-  return 5n * (10n ** BigInt(Math.max(0, token.decimals - 2)));
+  return 10n * (10n ** BigInt(token.decimals));
+}
+
+/**
+ * Pre-wrap split fee feasibility check (P1-1):
+ * Estimates or validates the Step-2 split fee BEFORE any Permit2 approval or Step-1 deposit,
+ * ensuring the Step-1 wrap buffer is strictly sufficient to cover `shares + fee + padding`.
+ */
+export async function estimatePreWrapSplitBufferWei(args: {
+  client: TransferBackendClient;
+  verified: VerifiedLiveConfig;
+  logic: TransferLogic;
+  wallet: `0x${string}`;
+  amounts: bigint[];
+  pad: boolean;
+  seedBytes: Uint8Array;
+}): Promise<{ splitBufferWei: bigint; quotedFeeWei: bigint; quoteSource: "live-estimate-fee" | "conservative-schedule" }> {
+  const { client, verified, logic, wallet, amounts, pad, seedBytes } = args;
+  const tok = verified.token;
+  const baseBuffer = conservativeSplitFeeBufferWei(amounts.length, pad, tok);
+  if (amounts.length <= 1) {
+    return { splitBufferWei: 0n, quotedFeeWei: 0n, quoteSource: "conservative-schedule" };
+  }
+
+  const totalUnits = amounts.reduce((a, b) => a + b, 0n);
+  const rk = rootKeyring(seedBytes);
+  const maxSplitFee = maxFeeCeilingForToken("split", tok);
+  const dummyWrap = draftLiveWrap({
+    logic,
+    pins: verified.pins,
+    token: tok,
+    wallet,
+    amount: totalUnits + baseBuffer,
+    receiverPub: extractUserPublicKeys(rk),
+    createdRandSeed: deterministicRandSeed(seedBytes, "step1"),
+    maxAmount: maxPacketUnitsForAsset(tok) + baseBuffer,
+  });
+
+  // Try live estimate-fee before Step-1 deposit; if backend requires a committed root, fall back to conservative USD buffer.
+  try {
+    const draft0 = buildLiveSplitParameters({
+      logic,
+      pins: verified.pins,
+      token: tok,
+      root: rk,
+      rootResource: dummyWrap.createdResource,
+      S: seedBytes,
+      amounts,
+      feeAmount: 0n,
+      feePublicKeys: verified.feePublicKeys,
+      pad,
+      maxFeeAmount: maxSplitFee,
+    });
+    const est = await client.estimateFee("bsc", { feeToken: tok.address.toLowerCase(), transaction: draft0.params });
+    const req = BigInt(est.baseFee ?? "0") + BigInt(est.percentageFee ?? "0");
+    if (req > 0n) {
+      const buffered = req + req / 6n + 1n; // +16.7% safety margin over pre-wrap quote
+      const padMargin = 32n;
+      const needed = buffered + padMargin;
+      if (tok.category === "stablecoins") {
+        if (needed > baseBuffer) {
+          throw new Error(
+            `Estimated split fee (${formatUnits(buffered, tok.decimals)} ${tok.symbol}) exceeds uniform split buffer (${formatUnits(baseBuffer, tok.decimals)} ${tok.symbol}). Reduce share count or use 1-to-1 mode.`,
+          );
+        }
+        return { splitBufferWei: baseBuffer, quotedFeeWei: buffered, quoteSource: "live-estimate-fee" };
+      }
+      const q = quantumForAsset(tok);
+      const roundedNeed = ((needed + q - 1n) / q) * q;
+      return {
+        splitBufferWei: roundedNeed > baseBuffer ? roundedNeed : baseBuffer,
+        quotedFeeWei: buffered,
+        quoteSource: "live-estimate-fee",
+      };
+    }
+  } catch (err) {
+    // Re-throw explicit safety rejections; tolerate expected uncommitted-resource estimate errors
+    if (err instanceof Error && /exceeds uniform split buffer|exceeds hard safety ceiling/i.test(err.message)) {
+      throw err;
+    }
+  }
+
+  // Verify the conservative schedule can build a balanced padded split cleanly BEFORE depositing
+  const assumedFee = baseBuffer > 64n ? (baseBuffer * 75n) / 100n : 0n;
+  buildLiveSplitParameters({
+    logic,
+    pins: verified.pins,
+    token: tok,
+    root: rk,
+    rootResource: dummyWrap.createdResource,
+    S: seedBytes,
+    amounts,
+    feeAmount: assumedFee,
+    feePublicKeys: verified.feePublicKeys,
+    pad,
+    maxFeeAmount: maxSplitFee,
+  });
+
+  return { splitBufferWei: baseBuffer, quotedFeeWei: assumedFee, quoteSource: "conservative-schedule" };
 }
 
 function maxFeeCeilingForToken(kind: "split" | "unwrap", token: LiveTokenPin): bigint {
@@ -474,19 +588,6 @@ export async function executeLiveSend(params: LiveSendParams): Promise<LiveSendR
     throw new Error(`Minimum share floor for ${tok.symbol} is ${formatUnits(minFloor, tok.decimals)} ${tok.symbol}.`);
   }
 
-  const splitBuffer = conservativeSplitFeeBufferWei(count, pad, tok);
-  const wrapAmountWei = totalUnits + splitBuffer;
-  if (tok.category === "stablecoins" && wrapAmountWei > MAX_LIVE_PACKET_UNITS) {
-    throw new Error(`Live Beta single-packet cap is ${formatUnits(MAX_LIVE_PACKET_UNITS, tok.decimals)} ${tok.symbol} (including split fee buffer).`);
-  }
-
-  const bal = await readTokenBalance(provider, tok.address, wallet);
-  if (bal < wrapAmountWei) {
-    throw new Error(
-      `Insufficient ${tok.symbol} balance: have ${formatUnits(bal, tok.decimals)}, need ${formatUnits(wrapAmountWei, tok.decimals)} (includes ${formatUnits(splitBuffer, tok.decimals)} split fee buffer).`,
-    );
-  }
-
   const quantum = quantumForAsset(tok);
   const amounts = splitQuantizedAmounts({
     total: totalUnits,
@@ -500,6 +601,29 @@ export async function executeLiveSend(params: LiveSendParams): Promise<LiveSendR
   const pw = passphrase?.trim();
   const effectiveSeed = pw && pw.length > 0 ? passphraseSeed(linkSeed, pw) : linkSeed;
   const createdAt = Math.floor(Date.now() / 1000);
+
+  onProgress?.(count > 1 ? `Estimating Step 2 split fee buffer for ${count} ${tok.symbol} shares…` : `Preparing 1-to-1 ${tok.symbol} shielded wrap…`);
+  const { splitBufferWei: splitBuffer } = await estimatePreWrapSplitBufferWei({
+    client,
+    verified,
+    logic,
+    wallet,
+    amounts,
+    pad,
+    seedBytes: effectiveSeed,
+  });
+  const wrapAmountWei = totalUnits + splitBuffer;
+  const assetCap = maxPacketUnitsForAsset(tok);
+  if (wrapAmountWei > assetCap) {
+    throw new Error(`Live Beta single-packet cap for ${tok.symbol} is ${formatUnits(assetCap, tok.decimals)} ${tok.symbol} (including split fee buffer).`);
+  }
+
+  const bal = await readTokenBalance(provider, tok.address, wallet);
+  if (bal < wrapAmountWei) {
+    throw new Error(
+      `Insufficient ${tok.symbol} balance: have ${formatUnits(bal, tok.decimals)}, need ${formatUnits(wrapAmountWei, tok.decimals)} (includes ${formatUnits(splitBuffer, tok.decimals)} split fee buffer).`,
+    );
+  }
 
   const step1ReceiverPub = extractUserPublicKeys(count === 1 ? shareKeyring(effectiveSeed, 0) : rootKeyring(effectiveSeed));
   const wrapDraft = draftLiveWrap({
@@ -1042,10 +1166,10 @@ export async function claimLiveShare(args: {
       recipientPub = extractUserPublicKeys(passkeyIdentity.keyring);
       recipientLabel = `Passkey Identity (${passkeyIdentity.payAddress.slice(0, 10)}…${passkeyIdentity.payAddress.slice(-6)})`;
       localIdentity = { ...passkeyIdentity, passkeyBacked: true };
+      // P0-6 FIX: Persist ONLY non-secret metadata in localStorage for Passkey pockets (seedHex stays strictly in memory!)
       saveBrowserIdentityRecord({
         v: 2,
         payAddress: passkeyIdentity.payAddress,
-        seedHex: passkeyIdentity.seedHex,
         tokenSymbol: tok.symbol,
         tokenAddress: tok.address,
         tokenDecimals: tok.decimals,
@@ -1106,7 +1230,7 @@ export async function claimLiveShare(args: {
       saveBrowserIdentityRecord({
         v: 2,
         payAddress: localIdentity.payAddress,
-        seedHex: localIdentity.seedHex,
+        ...(localIdentity.passkeyBacked ? {} : { seedHex: localIdentity.seedHex }),
         tokenSymbol: tok.symbol,
         tokenAddress: tok.address,
         tokenDecimals: tok.decimals,
@@ -1126,7 +1250,7 @@ export async function claimLiveShare(args: {
           tokenDecimals: tok.decimals,
           passkeyBacked: localIdentity.passkeyBacked,
           payAddress: localIdentity.payAddress,
-          seedHex: localIdentity.seedHex,
+          ...(localIdentity.passkeyBacked ? {} : { seedHex: localIdentity.seedHex }),
           txHash: outcome.txHash,
           resource: wireRes,
         },
@@ -1257,11 +1381,14 @@ export async function claimFirstAvailableLiveShare(args: {
   passkeyIdentity?: { seedHex: string; payAddress: string; keyring: UserKeyring };
   backendUrl?: string;
   onProgress?: (stage: string) => void;
+  /** Optional test hook overriding `claimLiveShare`. */
+  claimShareFn?: typeof claimLiveShare;
 }): Promise<LiveClaimResult> {
   const candidates = args.packet.shares.filter(s => !s.claimed);
   if (candidates.length === 0) {
     throw new Error("ALL_SHARES_CLAIMED");
   }
+  const doClaim = args.claimShareFn ?? claimLiveShare;
 
   let lastErr: unknown;
   for (let i = 0; i < candidates.length; i++) {
@@ -1272,7 +1399,7 @@ export async function claimFirstAvailableLiveShare(args: {
           ? `Opening share #${share.index + 1}…`
           : `Share already taken — seamlessly trying share #${share.index + 1}…`,
       );
-      const res = await claimLiveShare({
+      const res = await doClaim({
         packet: args.packet,
         shareIndex: share.index,
         mode: args.mode,
@@ -1298,10 +1425,64 @@ export async function claimFirstAvailableLiveShare(args: {
 }
 
 /**
+ * Reconstructs a shareable `#v2.`/`#v2p.` link & recovery result from a persisted `PendingRegiftRecord`
+ * (P0-3 recovery path after network timeout, reload, or closed tab).
+ */
+export function reconstructRegiftFromLock(
+  rec: PendingRegiftRecord,
+  opts: { originBase?: string; passphrase?: string } = {},
+): LiveRegiftResult {
+  const originBase =
+    opts.originBase ??
+    (typeof window !== "undefined"
+      ? `${window.location.origin}${window.location.pathname.replace(/\/$/, "")}`
+      : "https://shhongbao.sidecoo.com");
+
+  let compactFragment = rec.compactFragment;
+  if (!compactFragment && rec.targetMode === "packet" && rec.nextLinkSeedHex) {
+    const tokPin: LiveTokenPin = findBscAssetByAddress(rec.tokenAddress) ?? {
+      symbol: rec.tokenSymbol,
+      name: rec.tokenSymbol,
+      address: rec.tokenAddress.toLowerCase() as `0x${string}`,
+      decimals: rec.tokenDecimals,
+      feeEnabled: true,
+    };
+    compactFragment = encodeCompactFragment({
+      S: fromHexStr(rec.nextLinkSeedHex),
+      tokenSymbol: tokPin.symbol,
+      tokenPin: tokPin,
+      mode: "equal",
+      theme: rec.theme,
+      distribution: "individual",
+      createdAt: rec.createdAt,
+      parentNullifier: rec.sourceNullifier,
+      shares: [rec.createdResource],
+      message: rec.greeting,
+      ...(opts.passphrase?.trim() ? { passphrase: opts.passphrase.trim() } : {}),
+    });
+  }
+
+  return {
+    mode: rec.targetMode,
+    txHash: rec.txHash ?? "",
+    requestId: rec.requestId ?? "",
+    tokenSymbol: rec.tokenSymbol,
+    tokenDecimals: rec.tokenDecimals,
+    amountUnits: BigInt(rec.amountUnits),
+    ...(compactFragment ? { compactFragment, shareUrl: `${originBase}#/c#${compactFragment}` } : {}),
+    recipientLabel: rec.recipientLabel,
+  };
+}
+
+/**
  * In-Pool Shielded Re-Gift Relay ($0.00 fee, 0 BNB gas, ZERO public unwrap!):
  * Spends a recipient's claimed shielded note directly into EITHER:
  * - A brand-new zero-backend `#v2.` individual red-packet link (`mode: "packet"`), OR
  * - Another person's AnomaPay Pay Address (`mode: "pay-address"`).
+ *
+ * P0-3 HARDENING (mirrors H5 FIX):
+ * Persists `nextLinkSeed`, `createdResource`, and precomputed `compactFragment` into `LIVE_REGIFT_KEY`
+ * BEFORE calling `client.transfer()`, and updates `requestId` / `txHash` immediately as each step settles.
  */
 export async function regiftShieldedNote(args: {
   sourceSeedHex: string;
@@ -1314,10 +1495,27 @@ export async function regiftShieldedNote(args: {
   passphrase?: string;
   backendUrl?: string;
   onProgress?: (stage: string) => void;
+  /** Optional dependency injection for deterministic unit testing & custom storage. */
+  deps?: {
+    client?: Pick<TransferBackendClient, "transfer" | "waitForLiveCompletion">;
+    verified?: VerifiedLiveConfig;
+    logic?: TransferLogic;
+    store?: StorageLike | null;
+    originBase?: string;
+  };
 }): Promise<LiveRegiftResult> {
-  const { sourceSeedHex, sourceResource, token, targetMode, onProgress } = args;
-  const { client, verified } = await fetchVerifiedLiveConfig(null, token, args.backendUrl ?? LIVE_BSC_BACKEND_URL);
-  const logic = await getLiveLogic();
+  const { sourceSeedHex, sourceResource, token, targetMode, onProgress, deps } = args;
+  let client: Pick<TransferBackendClient, "transfer" | "waitForLiveCompletion">;
+  let verified: VerifiedLiveConfig;
+  if (deps?.client && deps?.verified) {
+    client = deps.client;
+    verified = deps.verified;
+  } else {
+    const cfg = await fetchVerifiedLiveConfig(null, token, args.backendUrl ?? LIVE_BSC_BACKEND_URL);
+    client = deps?.client ?? cfg.client;
+    verified = deps?.verified ?? cfg.verified;
+  }
+  const logic = deps?.logic ?? (await getLiveLogic());
   const tok = verified.token;
   const sourceKr = createUserKeyringFromIkm(
     new Uint8Array(fromHexStr(sourceSeedHex)) as Uint8Array<ArrayBuffer>,
@@ -1328,6 +1526,9 @@ export async function regiftShieldedNote(args: {
   let nextEffectiveSeed: Uint8Array | undefined;
   let recipientPub;
   let recipientLabel: string;
+  const pw = args.passphrase?.trim();
+  const theme: EnvelopeTheme = args.theme ?? "lunar";
+  const greeting = (args.greeting?.trim() || "Passed along privately via Shhongbao").slice(0, 100);
 
   if (targetMode === "pay-address") {
     const check = inspectPayAddress((args.recipientPayAddress ?? "").trim());
@@ -1336,7 +1537,6 @@ export async function regiftShieldedNote(args: {
     recipientLabel = check.fingerprint;
   } else {
     nextLinkSeed = randomSeed();
-    const pw = args.passphrase?.trim();
     nextEffectiveSeed = pw && pw.length > 0 ? passphraseSeed(nextLinkSeed, pw) : nextLinkSeed;
     recipientPub = extractUserPublicKeys(shareKeyring(nextEffectiveSeed, 0));
     recipientLabel = "New Shielded Red Packet Link (1-to-1)";
@@ -1353,65 +1553,168 @@ export async function regiftShieldedNote(args: {
     feeAmount: 0n,
   });
 
+  const createdRes = built.params.resources.find(r => "created" in r);
+  if (!createdRes || !("created" in createdRes)) {
+    throw new Error("Missing created resource in re-gift transaction.");
+  }
+  const wireShare: ShareResource = {
+    ...createdRes.created.resource,
+    quantity: createdRes.created.resource.quantity.toString(10),
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const originBase =
+    deps?.originBase ??
+    (typeof window !== "undefined"
+      ? `${window.location.origin}${window.location.pathname.replace(/\/$/, "")}`
+      : "https://shhongbao.sidecoo.com");
+
+  let compactFragment: string | undefined;
+  let shareUrl: string | undefined;
+  if (targetMode === "packet" && nextLinkSeed) {
+    compactFragment = encodeCompactFragment({
+      S: nextLinkSeed,
+      tokenSymbol: tok.symbol,
+      tokenPin: tok,
+      mode: "equal",
+      theme,
+      distribution: "individual",
+      createdAt: nowSec,
+      parentNullifier: built.nullifier,
+      shares: [wireShare],
+      message: greeting,
+      ...(pw ? { passphrase: pw } : {}),
+    });
+    shareUrl = `${originBase}#/c#${compactFragment}`;
+  }
+
+  // P0-3 FIX: Persist new link seed, created resource & compact fragment BEFORE calling client.transfer()!
+  const pendingRec: PendingRegiftRecord = {
+    v: 1,
+    id: `${built.nullifier.slice(0, 16)}-${nowSec}`,
+    targetMode,
+    tokenSymbol: tok.symbol,
+    tokenAddress: tok.address,
+    tokenDecimals: tok.decimals,
+    amountUnits: built.netAmount.toString(10),
+    sourceNullifier: built.nullifier,
+    ...(nextLinkSeed ? { nextLinkSeedHex: toHexStr(nextLinkSeed) } : {}),
+    ...(nextEffectiveSeed ? { nextEffectiveSeedHex: toHexStr(nextEffectiveSeed) } : {}),
+    hasPassphrase: Boolean(pw),
+    theme,
+    greeting,
+    createdResource: wireShare,
+    ...(compactFragment ? { compactFragment, shareUrl } : {}),
+    recipientLabel,
+    status: "PREPARED",
+    createdAt: nowSec,
+    updatedAt: nowSec,
+  };
+  savePendingRegift(pendingRec, deps?.store);
+
   onProgress?.("Settling in-pool shielded re-gift on BSC ($0.00 fee, 0 BNB gas, zero public unwrap)…");
   const sent = await client.transfer("bsc", built.params);
+  pendingRec.requestId = sent.requestId;
+  pendingRec.status = "SUBMITTED";
+  savePendingRegift(pendingRec, deps?.store);
+
   const outcome = await client.waitForLiveCompletion(sent.requestId, {
     intervalMs: 3000,
     timeoutMs: 300_000,
     onStatus: st => onProgress?.(`Shielded Re-Gift: ${st}`),
   });
   if (outcome.state !== "completed" || !outcome.txHash) {
-    throw new Error(outcome.state === "failed" ? formatLiveError(outcome.error) : "Shielded re-gift timed out.");
+    if (outcome.state === "failed") {
+      pendingRec.status = "FAILED";
+      savePendingRegift(pendingRec, deps?.store);
+      throw new Error(formatLiveError(outcome.error));
+    }
+    throw new Error(
+      "Shielded re-gift timed out — your new packet seed & note are ALREADY saved in Pending Re-Gift Recovery below so no funds are lost.",
+    );
   }
 
-  if (targetMode === "packet" && nextLinkSeed) {
-    const createdRes = built.params.resources.find(r => "created" in r);
-    if (!createdRes || !("created" in createdRes)) {
-      throw new Error("Missing created resource in re-gift transaction.");
-    }
-    const wireShare: ShareResource = {
-      ...createdRes.created.resource,
-      quantity: createdRes.created.resource.quantity.toString(10),
-    };
-    const compactFragment = encodeCompactFragment({
-      S: nextLinkSeed,
-      tokenSymbol: tok.symbol,
-      tokenPin: tok,
-      mode: "equal",
-      theme: args.theme ?? "lunar",
-      distribution: "individual",
-      createdAt: Math.floor(Date.now() / 1000),
-      parentNullifier: built.nullifier,
-      shares: [wireShare],
-      message: (args.greeting?.trim() || "Passed along privately via Shhongbao").slice(0, 100),
-      ...(args.passphrase?.trim() ? { passphrase: args.passphrase.trim() } : {}),
-    });
-    const originBase =
-      typeof window !== "undefined"
-        ? `${window.location.origin}${window.location.pathname.replace(/\/$/, "")}`
-        : "https://shhongbao.sidecoo.com";
-    return {
-      mode: "packet",
-      txHash: outcome.txHash,
-      requestId: sent.requestId,
-      tokenSymbol: tok.symbol,
-      tokenDecimals: tok.decimals,
-      amountUnits: built.netAmount,
-      compactFragment,
-      shareUrl: `${originBase}#/c#${compactFragment}`,
-      recipientLabel,
-    };
-  }
+  pendingRec.status = "COMPLETED";
+  pendingRec.txHash = outcome.txHash;
+  savePendingRegift(pendingRec, deps?.store);
 
   return {
-    mode: "pay-address",
+    mode: targetMode,
     txHash: outcome.txHash,
     requestId: sent.requestId,
     tokenSymbol: tok.symbol,
     tokenDecimals: tok.decimals,
     amountUnits: built.netAmount,
+    ...(compactFragment ? { compactFragment, shareUrl } : {}),
     recipientLabel,
   };
+}
+
+/** Polls live AnomaPay v2 status for an interrupted `PendingRegiftRecord` and updates its persisted lock. */
+export async function pollPendingRegiftStatus(
+  rec: PendingRegiftRecord,
+  opts: {
+    backendUrl?: string;
+    client?: Pick<TransferBackendClient, "transactionLiveStatus">;
+    store?: StorageLike | null;
+  } = {},
+): Promise<{ state: "completed" | "pending" | "failed" | "unknown"; txHash?: string; error?: string; record: PendingRegiftRecord }> {
+  if (!rec.requestId) {
+    return { state: "unknown", record: rec };
+  }
+  const client =
+    opts.client ?? new TransferBackendClient({ baseUrl: opts.backendUrl ?? LIVE_BSC_BACKEND_URL, apiVersion: "v2" });
+  const { parsed } = await client.transactionLiveStatus(rec.requestId);
+  if (parsed.state === "completed" && parsed.txHash) {
+    const updated: PendingRegiftRecord = { ...rec, status: "COMPLETED", txHash: parsed.txHash };
+    savePendingRegift(updated, opts.store);
+    return { state: "completed", txHash: parsed.txHash, record: updated };
+  }
+  if (parsed.state === "failed") {
+    const updated: PendingRegiftRecord = { ...rec, status: "FAILED" };
+    savePendingRegift(updated, opts.store);
+    return { state: "failed", error: parsed.error, record: updated };
+  }
+  return { state: "pending", record: rec };
+}
+
+export interface WorkerSyncFooterStatus {
+  state: "loading" | "healthy" | "catching-up" | "degraded";
+  toBlock: number | null;
+  gapBlocks: number | null;
+  source: string;
+}
+
+/** Formats honest footer Worker status (P0-5: NEVER hardcodes "0 Gap"). */
+export function formatFooterSyncStatus(status: WorkerSyncFooterStatus): string {
+  if (status.state === "loading") return "Durable Sync (checking…)";
+  if (status.state === "healthy" && status.toBlock !== null && status.gapBlocks !== null) {
+    return `Durable Sync · #${status.toBlock} (lag ${status.gapBlocks} blks)`;
+  }
+  if (status.state === "catching-up" && status.gapBlocks !== null) {
+    return `Durable Sync: Catching up (lag ${status.gapBlocks} blks)`;
+  }
+  if (status.gapBlocks !== null) {
+    return `Durable Sync: Degraded (lag ${status.gapBlocks} blks)`;
+  }
+  return "Durable Sync: Degraded (offline)";
+}
+
+/** Fetches live Worker `/anonymity-stats` status for the honest footer indicator (P0-5). */
+export async function fetchWorkerSyncFooterStatus(
+  workerUrl: string = DEFAULT_LIVE_WORKER_URL,
+  fetchFn: typeof fetch = fetch,
+): Promise<WorkerSyncFooterStatus> {
+  const snap = await fetchWorkerAnonymityStats(workerUrl, fetchFn);
+  const gap = typeof snap.gapBlocks === "number" && Number.isFinite(snap.gapBlocks) ? snap.gapBlocks : null;
+  const toBlock = typeof snap.toBlock === "number" && snap.toBlock > 0 ? snap.toBlock : null;
+  if (snap.degraded || snap.source !== "live-rpc") {
+    return { state: "degraded", toBlock, gapBlocks: gap, source: snap.source };
+  }
+  if (gap !== null && gap > 300) {
+    return { state: "catching-up", toBlock, gapBlocks: gap, source: snap.source };
+  }
+  return { state: "healthy", toBlock, gapBlocks: gap ?? 0, source: snap.source };
 }
 
 /** Per-share sender reclaim from a v2 Live Recovery Pack (supports all 35 BSC assets). */

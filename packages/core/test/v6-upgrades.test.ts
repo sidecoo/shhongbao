@@ -1,19 +1,23 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { base64 } from "@scure/base";
+import { TransferLogic, extractUserPublicKeys } from "@anomaorg/anoma-app-sdk";
 import {
   BSC_OFFICIAL_ASSETS,
   LIVE_BSC_PINS,
   buildSelectiveDisclosureReceipt,
   decodeCompactFragment,
+  draftLiveWrap,
   encodeCompactFragment,
   findBscAssetBySymbol,
   formatUnits,
   initSdkNode,
+  maxPacketUnitsForAsset,
   mergeRemoteBscAssets,
   minShareUnitsForAsset,
   parseUnits,
   quantumForAsset,
   randomSeed,
+  shareKeyring,
   verifyLiveConfig,
   verifySelectiveDisclosureReceipt,
   type ShareResource,
@@ -180,5 +184,47 @@ describe("v6: Tamper-evident Selective-Disclosure Proof Receipt", () => {
     const badSecret = verifySelectiveDisclosureReceipt(leaky);
     expect(badSecret.valid).toBe(false);
     expect(badSecret.checks.some(c => c.name === "zeroSecrets" && !c.pass)).toBe(true);
+  });
+});
+
+describe("v6.1: Per-asset packet caps in permit2 (P1-1 regression)", () => {
+  let logic: TransferLogic;
+
+  beforeAll(async () => {
+    await initSdkNode();
+    logic = await TransferLogic.init(LIVE_BSC_PINS.transferLogicVerifyingKey);
+  });
+
+  it("allows 1,000 PEPE, 30 TUT, and 50 XAN while blocking 25 XAUM (~$88,800) with amount_cap", () => {
+    const wallet = "0xb892BaBCccf960df10f84830060B5287416e2939";
+    const pub = extractUserPublicKeys(shareKeyring(randomSeed(), 0));
+    const pepe = findBscAssetBySymbol("PEPE")!;
+    const tut = findBscAssetBySymbol("TUT")!;
+    const xan = findBscAssetBySymbol("XAN")!;
+    const xaum = findBscAssetBySymbol("XAUM")!;
+
+    expect(maxPacketUnitsForAsset(pepe)).toBeGreaterThanOrEqual(parseUnits("1000", pepe.decimals)!);
+    expect(maxPacketUnitsForAsset(tut)).toBeGreaterThanOrEqual(parseUnits("30", tut.decimals)!);
+    expect(maxPacketUnitsForAsset(xan)).toBeGreaterThanOrEqual(parseUnits("50", xan.decimals)!);
+    expect(maxPacketUnitsForAsset(xaum)).toBeLessThan(parseUnits("1", xaum.decimals)!);
+
+    // 1,000 PEPE, 30 TUT, 50 XAN, and 0.0005 XAUM MUST pass draftLiveWrap cleanly
+    expect(() =>
+      draftLiveWrap({ logic, token: pepe, wallet, amount: parseUnits("1000", pepe.decimals)!, receiverPub: pub }),
+    ).not.toThrow();
+    expect(() =>
+      draftLiveWrap({ logic, token: tut, wallet, amount: parseUnits("30", tut.decimals)!, receiverPub: pub }),
+    ).not.toThrow();
+    expect(() =>
+      draftLiveWrap({ logic, token: xan, wallet, amount: parseUnits("50", xan.decimals)!, receiverPub: pub }),
+    ).not.toThrow();
+    expect(() =>
+      draftLiveWrap({ logic, token: xaum, wallet, amount: parseUnits("0.0005", xaum.decimals)!, receiverPub: pub }),
+    ).not.toThrow();
+
+    // 25 XAUM (~$88,800) MUST be rejected with amount_cap
+    expect(() =>
+      draftLiveWrap({ logic, token: xaum, wallet, amount: parseUnits("25", xaum.decimals)!, receiverPub: pub }),
+    ).toThrow(/amount_cap/);
   });
 });

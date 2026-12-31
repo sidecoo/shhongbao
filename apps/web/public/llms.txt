@@ -19,11 +19,11 @@
 - AnomaPay v2 Official Galileo Indexer (Opt-In Only, aligned with `anoma/anoma-app-sdk#90`): `https://galileo.v2.prod.heliax.app`
   - `GET /tags` with `x-discovery-key` HTTP header (`401` triggers `POST /add_key` with `{ public_key, secret_key }`, then retry)
   - Strictly filter returned resources to `chain === 56` and pinned BSC ProtocolAdapter.
-- Self-Hosted Persistent Nullifier & Transfer Stats Worker (v6.0.0 · Cloudflare SQLite Durable Object `SHHONGBAO_STATE`):
+- Self-Hosted Persistent Nullifier & Transfer Stats Worker (v6.1.0 · Cloudflare SQLite Durable Object `SHHONGBAO_STATE`):
   - `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev`
-  - `GET /health` (reports `storageBackend: "durable-object-sqlite"`, `nullifierCount`, `syncedToBlock`, `anonymityGapBlocks: 0`)
-  - `GET /nullifiers` (continuous full snapshot retaining 1,531+ BSC nullifiers including all 2026-12-19 claims; client compares locally)
-  - `GET /anonymity-stats` (address-free Same-Denomination Public Transfers histogram accumulated continuously with 0 skipped blocks; explicitly marks `includesProjectTxCount: 4`)
+  - `GET /health` (reports `storageBackend: "durable-object-sqlite"`, `nullifierCount`, `syncedToBlock`, `chainHead`, real `nullifierGapBlocks`, `anonymityGapBlocks`, `anonymityDegraded`)
+  - `GET /nullifiers` (continuous full snapshot retaining 1,568+ BSC nullifiers including all 2026-12-19 claims; client compares locally)
+  - `GET /anonymity-stats` (address-free Same-Denomination Public Transfers histogram accumulated per chunk with real measured `gapBlocks = max(0, chainHead - toBlock)`; explicitly marks `includesProjectTxCount: 4`)
   - `POST /nullifiers/check` is permanently `410 Gone` to prevent per-share interest leakage.
 - Zero-Key Local Agent MCP Server (`packages/mcp` / `@shhongbao/mcp`, JSON-RPC 2.0):
   - Tools: `shhongbao_check_anonymity_buckets`, `shhongbao_plan_packet`, `shhongbao_verify_pay_address`, `shhongbao_verify_receipt_and_recovery`

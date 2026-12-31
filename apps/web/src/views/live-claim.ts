@@ -19,7 +19,9 @@ import {
   fetchWorkerAnonymityStats,
   formatLiveError,
   inspectLivePacket,
+  pollPendingRegiftStatus,
   reclaimLiveFromPack,
+  reconstructRegiftFromLock,
   regiftShieldedNote,
   scanGalileoV2Inbox,
   type GalileoInboxScanResult,
@@ -27,8 +29,17 @@ import {
   type LiveInspectedPacket,
   type LiveRegiftResult,
 } from "../live/live-engine.js";
-import { isWebAuthnAvailable, loadStoredPasskeyMeta, unlockOrCreatePasskeyIdentity } from "../live/passkey.js";
-import { loadBrowserIdentities } from "../live/lock.js";
+import {
+  discoverExistingPasskeyIdentity,
+  isWebAuthnAvailable,
+  loadStoredPasskeyMeta,
+  unlockOrCreatePasskeyIdentity,
+} from "../live/passkey.js";
+import {
+  loadBrowserIdentities,
+  loadPendingRegifts,
+  removePendingRegift,
+} from "../live/lock.js";
 import { announce, copyToClipboard, esc, triggerDownload } from "../ui-helpers.js";
 
 export interface LiveClaimState {
@@ -40,6 +51,7 @@ export interface LiveClaimState {
   inspected: LiveInspectedPacket | null;
   usePasskeyPrf: boolean;
   passkeyStatusNote: string | null;
+  passkeyCancelledFallback: boolean;
   claimMode: "shielded" | "unwrap";
   payAddressInput: string;
   evmAddressInput: string;
@@ -52,6 +64,7 @@ export interface LiveClaimState {
   regiftPayAddr: string;
   regiftBusy: boolean;
   regiftError: string | null;
+  regiftRecoveryNote: string | null;
   lastRegift: LiveRegiftResult | null;
   receiptVerifyInput: string;
   receiptVerifyResult: SelectiveReceiptVerification | null;
@@ -81,6 +94,7 @@ export function createInitialLiveClaimState(): LiveClaimState {
     inspected: null,
     usePasskeyPrf: true,
     passkeyStatusNote: null,
+    passkeyCancelledFallback: false,
     claimMode: "shielded",
     payAddressInput: "",
     evmAddressInput: "",
@@ -93,6 +107,7 @@ export function createInitialLiveClaimState(): LiveClaimState {
     regiftPayAddr: "",
     regiftBusy: false,
     regiftError: null,
+    regiftRecoveryNote: null,
     lastRegift: null,
     receiptVerifyInput: "",
     receiptVerifyResult: null,
@@ -134,6 +149,8 @@ export function renderLiveClaimView(
   const inspected = state.inspected;
   const unclaimedCount = inspected ? inspected.shares.filter(s => !s.claimed).length : 0;
   const savedIdentities = loadBrowserIdentities();
+  const savedLocalSeedIdentities = savedIdentities.filter(id => Boolean(id.seedHex));
+  const pendingRegifts = loadPendingRegifts();
   const storedPasskey = loadStoredPasskeyMeta();
   const passkeyAvailable = isWebAuthnAvailable();
   const tokDecimals = inspected?.decoded.token.decimals ?? 18;
@@ -191,6 +208,16 @@ export function renderLiveClaimView(
               </label>
 
               ${state.passkeyStatusNote ? `<div class="notice notice-caution" style="margin-bottom:0.75rem;">${esc(state.passkeyStatusNote)}</div>` : ""}
+              ${
+                state.passkeyCancelledFallback
+                  ? `<div class="notice notice-caution" style="margin-bottom:0.75rem;color:var(--ink);">
+                      <strong>Passkey prompt cancelled.</strong> You can still claim immediately with a local browser shielded pocket (zero wallet, $0.00 fee).
+                      <div class="btn-row" style="margin-top:0.45rem;">
+                        <button type="button" id="claim-fallback-local-btn" class="btn btn-primary btn-sm" ${state.busy ? "disabled" : ""}>Continue with Local Shielded Pocket</button>
+                      </div>
+                    </div>`
+                  : ""
+              }
 
               <div class="envelope-seal-row" style="margin-bottom:0.65rem;flex-wrap:wrap;">
                 ${
@@ -199,6 +226,13 @@ export function renderLiveClaimView(
                          ${state.busy ? "Opening…" : esc(t(locale, "liveClaimBigOpenBtn"))}
                        </button>`
                     : `<a href="#/send" class="btn-gold-seal" style="text-decoration:none;">Send Your Own Private Red Packet →</a>`
+                }
+                ${
+                  passkeyAvailable && !storedPasskey
+                    ? `<button type="button" id="live-recover-passkey-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fffaf0;border-color:rgba(247,220,155,0.45);" ${state.busy ? "disabled" : ""}>
+                         Recover Existing Passkey
+                       </button>`
+                    : ""
                 }
                 <button type="button" id="live-clear-inspected-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.14);color:#fffaf0;border-color:rgba(247,220,155,0.45);">
                   Open Another Link
@@ -242,11 +276,11 @@ export function renderLiveClaimView(
               <div class="sheet-inset">
                 <div class="stat-label">${esc(t(locale, "liveClaimExitKeep"))}</div>
                 <p class="field-hint" style="margin:0.35rem 0 0.6rem;">
-                  ${state.lastClaim.passkeyBacked ? "Secured by your device Passkey (WebAuthn PRF) + pre-saved local backup." : "Pre-saved in browser storage before settlement. Download optional backup JSON below."}
+                  ${state.lastClaim.passkeyBacked ? "Derived in memory from your device Passkey (WebAuthn PRF); localStorage stores only non-secret credential ID & Pay Address (zero seed persisted)." : "Pre-saved in local browser storage before settlement. Download optional backup JSON below."}
                 </p>
                 ${
                   state.lastClaim.browserIdentityNoteJson
-                    ? `<button type="button" id="download-browser-note-btn" class="btn btn-sm">Download Shielded Pocket Backup</button>`
+                    ? `<button type="button" id="download-browser-note-btn" class="btn btn-sm">${state.lastClaim.passkeyBacked ? "Download Public Note Metadata (No Seed)" : "Download Shielded Pocket Backup"}</button>`
                     : ""
                 }
               </div>
@@ -439,10 +473,40 @@ export function renderLiveClaimView(
     }
 
     ${
+      pendingRegifts.length > 0
+        ? `<section class="sheet sheet-caution" style="margin-bottom:1.25rem;" aria-labelledby="pending-regift-heading">
+            <h2 id="pending-regift-heading" style="margin-top:0;">Pending &amp; Saved Re-Gift Recovery (${pendingRegifts.length})</h2>
+            <p class="field-hint" style="margin-top:0;">
+              Every re-gift link seed and target note is saved locally BEFORE calling AnomaPay so timeouts or closed tabs can never lose funds.
+            </p>
+            ${state.regiftRecoveryNote ? `<div class="notice notice-ok" style="margin-bottom:0.65rem;">${esc(state.regiftRecoveryNote)}</div>` : ""}
+            <div class="form-grid" style="gap:0.6rem;">
+              ${pendingRegifts
+                .map(
+                  r => `<div class="sheet-inset" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;">
+                    <div>
+                      <strong class="mono">${esc(formatUnits(BigInt(r.amountUnits), r.tokenDecimals))} ${esc(r.tokenSymbol)}</strong> · <span class="badge badge-caution">${esc(r.status)}</span>
+                      <div class="field-hint mono">${esc(r.recipientLabel)}${r.txHash ? ` · tx ${esc(r.txHash.slice(0, 12))}…` : r.requestId ? ` · req ${esc(r.requestId.slice(0, 12))}…` : ""}</div>
+                    </div>
+                    <div class="btn-row">
+                      ${r.requestId && r.status !== "COMPLETED" ? `<button type="button" class="btn btn-sm check-regift-status-btn" data-rgid="${esc(r.id)}">Check Status</button>` : ""}
+                      ${r.targetMode === "packet" ? `<button type="button" class="btn btn-primary btn-sm copy-recovered-regift-btn" data-rgid="${esc(r.id)}">Copy Reconstructed Link</button>` : ""}
+                      <button type="button" class="btn btn-sm download-recovered-regift-btn" data-rgid="${esc(r.id)}">Download Backup</button>
+                      <button type="button" class="btn btn-sm clear-recovered-regift-btn" data-rgid="${esc(r.id)}">Clear</button>
+                    </div>
+                  </div>`,
+                )
+                .join("")}
+            </div>
+          </section>`
+        : ""
+    }
+
+    ${
       savedIdentities.length > 0
         ? `<section class="sheet" style="margin-bottom:1.25rem;" aria-labelledby="saved-id-heading">
             <h2 id="saved-id-heading">Saved Shielded Pockets (${savedIdentities.length})</h2>
-            <p class="field-hint" style="margin-top:0;">Backed up locally before every claim so network timeouts never orphan funds.</p>
+            <p class="field-hint" style="margin-top:0;">Local pockets are backed up before every claim so network timeouts never orphan funds; Passkey pockets store only non-secret Pay Address &amp; note metadata (zero seed in localStorage).</p>
             <div class="btn-row">
               <button type="button" id="download-all-ids-btn" class="btn btn-sm">Download Saved Pockets (JSON)</button>
             </div>
@@ -502,13 +566,13 @@ export function renderLiveClaimView(
             </p>
             <form id="galileo-scan-form" class="form-grid" style="gap:0.6rem;" novalidate>
               ${
-                savedIdentities.length > 0
+                savedLocalSeedIdentities.length > 0
                   ? `<div class="btn-row">
-                      ${savedIdentities
+                      ${savedLocalSeedIdentities
                         .slice(0, 3)
                         .map(
                           (id, idx) =>
-                            `<button type="button" class="btn btn-sm use-saved-id-btn ${state.galileoSelectedSavedIdx === idx ? "btn-primary" : ""}" data-idx="${idx}">${state.galileoSelectedSavedIdx === idx ? "✓ " : ""}Use Pocket #${idx + 1} (${esc(id.payAddress.slice(0, 8))}…)</button>`,
+                            `<button type="button" class="btn btn-sm use-saved-id-btn ${state.galileoSelectedSavedIdx === idx ? "btn-primary" : ""}" data-idx="${idx}">${state.galileoSelectedSavedIdx === idx ? "✓ " : ""}Use Local Pocket #${idx + 1} (${esc(id.payAddress.slice(0, 8))}…)</button>`,
                         )
                         .join("")}
                     </div>`
@@ -585,19 +649,24 @@ export function renderLiveClaimView(
     });
   }
 
-  const resolvePasskeyIfEnabled = async () => {
+  const resolvePasskeyIfEnabled = async (): Promise<
+    { seedHex: string; payAddress: string; keyring: import("@anomaorg/anoma-app-sdk").UserKeyring } | "CANCELLED" | undefined
+  > => {
     state.passkeyStatusNote = null;
+    state.passkeyCancelledFallback = false;
     if (!state.usePasskeyPrf || state.payAddressInput.trim()) return undefined;
     const pk = await unlockOrCreatePasskeyIdentity();
     if (pk.ok) {
       state.passkeyStatusNote =
         pk.mode === "created"
-          ? `Passkey PRF pocket created (${pk.payAddress.slice(0, 10)}…) — zero seed phrase needed.`
+          ? `Passkey PRF pocket created (${pk.payAddress.slice(0, 10)}…) — seed stays strictly in memory.`
           : `Passkey PRF pocket unlocked (${pk.payAddress.slice(0, 10)}…).`;
       return { seedHex: pk.seedHex, payAddress: pk.payAddress, keyring: pk.keyring };
     }
     if (pk.reason === "cancelled") {
-      throw new Error(pk.message);
+      state.passkeyCancelledFallback = true;
+      state.passkeyStatusNote = null;
+      return "CANCELLED";
     }
     // Graceful automatic fallback to local shielded pocket when PRF is unsupported
     state.passkeyStatusNote = pk.message;
@@ -649,16 +718,23 @@ export function renderLiveClaimView(
     onRerender();
   });
 
-  // 1-Tap Consumer Open Button (auto-picks unclaimed share, tries Passkey PRF with graceful fallback, retries collisions)
-  document.getElementById("live-big-open-btn")?.addEventListener("click", async () => {
+  const runOneTapOpen = async (forceLocalPocket = false) => {
     if (!state.inspected || state.busy) return;
+    if (forceLocalPocket) {
+      state.usePasskeyPrf = false;
+      state.passkeyCancelledFallback = false;
+    }
     state.busy = true;
     state.error = null;
     state.lastRegift = null;
     state.progress = "Preparing zero-gas private claim…";
     onRerender();
     try {
-      const passkeyIdentity = await resolvePasskeyIfEnabled();
+      const passkeyIdentity = forceLocalPocket ? undefined : await resolvePasskeyIfEnabled();
+      if (passkeyIdentity === "CANCELLED") {
+        state.progress = null;
+        return;
+      }
       const res = await claimFirstAvailableLiveShare({
         packet: state.inspected,
         mode: "shielded",
@@ -680,6 +756,34 @@ export function renderLiveClaimView(
           ? "All shares in this red packet have just been claimed on BSC Mainnet."
           : formatLiveError(err);
       state.progress = null;
+    } finally {
+      state.busy = false;
+      onRerender();
+    }
+  };
+
+  // 1-Tap Consumer Open Button (auto-picks unclaimed share, tries Passkey PRF with graceful fallback, retries collisions)
+  document.getElementById("live-big-open-btn")?.addEventListener("click", () => {
+    void runOneTapOpen(false);
+  });
+  document.getElementById("claim-fallback-local-btn")?.addEventListener("click", () => {
+    void runOneTapOpen(true);
+  });
+  document.getElementById("live-recover-passkey-btn")?.addEventListener("click", async () => {
+    if (state.busy) return;
+    state.busy = true;
+    state.error = null;
+    state.passkeyStatusNote = null;
+    onRerender();
+    try {
+      const pk = await discoverExistingPasskeyIdentity();
+      if (pk.ok) {
+        state.usePasskeyPrf = true;
+        state.passkeyCancelledFallback = false;
+        state.passkeyStatusNote = `Recovered existing Passkey pocket (${pk.payAddress.slice(0, 10)}…). Ready to claim or scan.`;
+      } else {
+        state.passkeyStatusNote = pk.message;
+      }
     } finally {
       state.busy = false;
       onRerender();
@@ -796,6 +900,63 @@ export function renderLiveClaimView(
     }
   });
 
+  container.querySelectorAll<HTMLButtonElement>(".check-regift-status-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.rgid;
+      const rec = pendingRegifts.find(r => r.id === id);
+      if (!rec) return;
+      state.regiftBusy = true;
+      state.regiftRecoveryNote = "Checking live AnomaPay settlement status…";
+      onRerender();
+      try {
+        const res = await pollPendingRegiftStatus(rec, { backendUrl: endpoints.backendUrl });
+        if (res.state === "completed") {
+          state.lastRegift = reconstructRegiftFromLock(res.record);
+          state.regiftRecoveryNote = `Re-gift settled on BSC! Tx: ${res.txHash}`;
+        } else if (res.state === "failed") {
+          state.regiftRecoveryNote = `Re-gift failed on backend (${res.error ?? "unknown"}) — original pocket funds were not spent.`;
+        } else {
+          state.regiftRecoveryNote = `Re-gift is still ${res.state} on AnomaPay — keep this recovery entry and check again shortly.`;
+        }
+      } catch (err) {
+        state.regiftRecoveryNote = formatLiveError(err);
+      } finally {
+        state.regiftBusy = false;
+        onRerender();
+      }
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>(".copy-recovered-regift-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const rec = pendingRegifts.find(r => r.id === btn.dataset.rgid);
+      if (!rec) return;
+      const rebuilt = reconstructRegiftFromLock(rec);
+      if (rebuilt.shareUrl) {
+        await copyToClipboard(rebuilt.shareUrl);
+        state.regiftRecoveryNote = "Copied reconstructed re-gift link to clipboard.";
+        announce("Copied reconstructed re-gift link.");
+        onRerender();
+      }
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>(".download-recovered-regift-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const rec = pendingRegifts.find(r => r.id === btn.dataset.rgid);
+      if (!rec) return;
+      triggerDownload(`shhongbao-regift-recovery-${rec.id}.json`, JSON.stringify(rec, null, 2));
+      announce("Downloaded re-gift recovery backup JSON.");
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>(".clear-recovered-regift-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.rgid;
+      if (!id) return;
+      removePendingRegift(id);
+      state.regiftRecoveryNote = "Cleared re-gift recovery entry.";
+      onRerender();
+    });
+  });
+
   // Selective-Disclosure Receipt Export & Offline Verifier
   document.getElementById("download-selective-receipt-btn")?.addEventListener("click", () => {
     if (!state.lastClaim?.selectiveReceiptJson) return;
@@ -814,7 +975,7 @@ export function renderLiveClaimView(
   container.querySelectorAll<HTMLButtonElement>(".use-saved-id-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       const idx = Number.parseInt(btn.dataset.idx ?? "-1", 10);
-      if (savedIdentities[idx]) {
+      if (savedLocalSeedIdentities[idx]) {
         state.galileoSelectedSavedIdx = idx;
         state.galileoSeedInput = "";
         state.galileoError = null;
@@ -840,7 +1001,7 @@ export function renderLiveClaimView(
     if (!state.galileoOptInConsent || state.galileoBusy) return;
     const effectiveSeed =
       state.galileoSelectedSavedIdx !== null
-        ? (savedIdentities[state.galileoSelectedSavedIdx]?.seedHex ?? "")
+        ? (savedLocalSeedIdentities[state.galileoSelectedSavedIdx]?.seedHex ?? "")
         : state.galileoSeedInput;
     state.galileoSeedInput = "";
     state.galileoBusy = true;
@@ -868,6 +1029,10 @@ export function renderLiveClaimView(
       onRerender();
       try {
         const passkeyIdentity = state.claimMode === "shielded" ? await resolvePasskeyIfEnabled() : undefined;
+        if (passkeyIdentity === "CANCELLED") {
+          state.progress = null;
+          return;
+        }
         const res = await claimLiveShare({
           packet: state.inspected,
           shareIndex: idx,

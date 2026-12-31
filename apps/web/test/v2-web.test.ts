@@ -4,9 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL_LOCALES } from "../src/i18n/index.js";
 import {
+  LIVE_REGIFT_KEY,
   evaluateLiveLock,
   loadBrowserIdentities,
   loadLiveLock,
+  loadPendingRegifts,
   saveBrowserIdentityRecord,
   saveLiveLock,
   type LivePendingRecord,
@@ -14,14 +16,25 @@ import {
 } from "../src/live/lock.js";
 import { checkPermit2NonceUsedRpc } from "../src/live/wallet.js";
 import {
+  claimFirstAvailableLiveShare,
   conservativeSplitFeeBufferWei,
+  estimatePreWrapSplitBufferWei,
+  executeStep2Split,
   fetchLiveBscAssets,
   fetchWorkerAnonymityStats,
+  fetchWorkerSyncFooterStatus,
+  formatFooterSyncStatus,
+  pollPendingRegiftStatus,
+  reconstructRegiftFromLock,
+  regiftShieldedNote,
   scanGalileoV2Inbox,
+  type LiveClaimResult,
+  type LiveInspectedPacket,
 } from "../src/live/live-engine.js";
 import {
   PASSKEY_META_KEY,
   deriveAnomaKeyringFromPrf,
+  discoverExistingPasskeyIdentity,
   unlockOrCreatePasskeyIdentity,
 } from "../src/live/passkey.js";
 import { classifyBscReceiptPrivacy } from "../src/live/tx-inspector.js";
@@ -39,8 +52,20 @@ import {
   ERC20_TRANSFER_TOPIC,
   LIVE_BSC_PINS,
   buildFallbackAnonymitySnapshot,
+  buildLiveSplitParameters,
+  decodeCompactFragment,
+  deterministicRandSeed,
+  draftLiveWrap,
+  findBscAssetBySymbol,
   initSdkNode,
+  parseUnits,
+  randomSeed,
+  rootKeyring,
+  shareKeyring,
+  toHexStr,
+  verifyLiveConfig,
 } from "@anomapay/core";
+import { TransferLogic, createUserKeyringFromIkm, extractUserPublicKeys } from "@anomaorg/anoma-app-sdk";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LIVE_DIR = path.resolve(__dirname, "../src/live");
@@ -549,5 +574,422 @@ describe("v6 Any BSC Tx Privacy Inspector, 35-asset live fetch, CSV batch planne
     expect(offlineAssets.assets.some(a => a.symbol === "NVDAB")).toBe(true);
 
     expect(createInitialVisibilityState().selectedRoleId).toBe("public");
+  });
+});
+
+describe("v6.1 P0/P1 regressions: regift recovery lock, Passkey memory-only seed, low-price XAN split, Step2 resume, claim race & footer status", () => {
+  function makeMemoryStore(): { map: Map<string, string>; store: StorageLike } {
+    const map = new Map<string, string>();
+    return {
+      map,
+      store: {
+        getItem: k => map.get(k) ?? null,
+        setItem: (k, v) => map.set(k, v),
+        removeItem: k => void map.delete(k),
+      },
+    };
+  }
+
+  function makeVerifiedUsdt() {
+    return verifyLiveConfig(
+      {
+        chain: "bsc",
+        chainId: 56,
+        enabled: true,
+        protocolAdapterAddress: LIVE_BSC_PINS.protocolAdapter,
+        forwarderAddress: LIVE_BSC_PINS.forwarder,
+        transferLogicVerifyingKey: LIVE_BSC_PINS.transferLogicVerifyingKey,
+        ...LIVE_BSC_PINS.feePublicKeys,
+        tokens: BSC_OFFICIAL_ASSETS.map(a => ({
+          symbol: a.symbol,
+          name: a.name,
+          address: a.address,
+          decimals: a.decimals,
+          feeEnabled: true,
+        })),
+      },
+      "USDT",
+      18,
+    );
+  }
+
+  it("P0-3 regression: regiftShieldedNote persists new seed & target resource BEFORE transfer(), recovers full link after timeout/reload", async () => {
+    await initSdkNode();
+    const logic = await TransferLogic.init(LIVE_BSC_PINS.transferLogicVerifyingKey);
+    const verified = makeVerifiedUsdt();
+    const { map, store } = makeMemoryStore();
+
+    // Build a realistic claimed shielded note held by sourceSeed
+    const sourceSeed = randomSeed();
+    const sourceKr = createUserKeyringFromIkm(new Uint8Array(sourceSeed) as Uint8Array<ArrayBuffer>, "anoma-pay:keyring-seed");
+    const wrap = draftLiveWrap({
+      logic,
+      pins: verified.pins,
+      token: verified.token,
+      wallet: "0xb892BaBCccf960df10f84830060B5287416e2939",
+      amount: parseUnits("0.20", 18)!,
+      receiverPub: extractUserPublicKeys(sourceKr),
+    });
+
+    let persistedBeforeTransfer = false;
+    const mockClient = {
+      transfer: async () => {
+        // Verify lock ALREADY existed in storage BEFORE transfer() ran!
+        const pre = loadPendingRegifts(store);
+        persistedBeforeTransfer = pre.length === 1 && pre[0]!.status === "PREPARED" && Boolean(pre[0]!.nextLinkSeedHex);
+        return { requestId: "req-regift-timeout-1" };
+      },
+      waitForLiveCompletion: async () => ({ state: "timeout" as const, last: undefined }),
+    };
+
+    await expect(
+      regiftShieldedNote({
+        sourceSeedHex: toHexStr(sourceSeed),
+        sourceResource: wrap.createdResource,
+        token: verified.token,
+        targetMode: "packet",
+        greeting: "Happy Year of the Goat (2027)",
+        deps: { client: mockClient, verified, logic, store, originBase: "https://shhongbao.sidecoo.com/" },
+      }),
+    ).rejects.toThrow(/Pending Re-Gift Recovery/i);
+
+    expect(persistedBeforeTransfer).toBe(true);
+    expect(map.has(LIVE_REGIFT_KEY)).toBe(true);
+
+    // Simulate closing and reopening the tab: recover link directly from persisted lock!
+    const saved = loadPendingRegifts(store);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.status).toBe("SUBMITTED");
+    expect(saved[0]!.requestId).toBe("req-regift-timeout-1");
+    expect(saved[0]!.nextLinkSeedHex).toMatch(/^[0-9a-f]{64}$/);
+
+    const rebuilt = reconstructRegiftFromLock(saved[0]!, { originBase: "https://shhongbao.sidecoo.com/" });
+    expect(rebuilt.compactFragment?.startsWith("v2.")).toBe(true);
+    expect(rebuilt.shareUrl).toContain("https://shhongbao.sidecoo.com/#/c#v2.");
+    const decoded = decodeCompactFragment(rebuilt.compactFragment!);
+    expect(decoded.total).toBe(parseUnits("0.20", 18)!);
+    expect(decoded.message).toBe("Happy Year of the Goat (2027)");
+
+    // Polling backend once settled updates the recovery lock to COMPLETED with txHash
+    const polled = await pollPendingRegiftStatus(saved[0]!, {
+      client: {
+        transactionLiveStatus: async () => ({
+          result: { status: "completed", txHash: `0x${"ab".repeat(32)}` } as unknown as import("@anomapay/api").TransactionResultResponse,
+          parsed: { state: "completed", txHash: `0x${"ab".repeat(32)}` },
+        }),
+      },
+      store,
+    });
+    expect(polled.state).toBe("completed");
+    expect(loadPendingRegifts(store)[0]!.status).toBe("COMPLETED");
+    expect(loadPendingRegifts(store)[0]!.txHash).toBe(`0x${"ab".repeat(32)}`);
+  });
+
+  it("P0-6 + P1-2 regression: Passkey pockets NEVER persist seedHex in localStorage and can recover existing Passkey after clearing storage", async () => {
+    await initSdkNode();
+    const { map, store } = makeMemoryStore();
+    const secretSeed = "de".repeat(32);
+
+    saveBrowserIdentityRecord(
+      {
+        v: 2,
+        payAddress: "anoma_pay_passkey_only",
+        seedHex: secretSeed,
+        tokenSymbol: "USDT",
+        passkeyBacked: true,
+        createdAt: 1_800_000_000,
+      },
+      store,
+    );
+    const rawDump = JSON.stringify([...map.entries()]);
+    expect(rawDump).not.toContain(secretSeed);
+    const loaded = loadBrowserIdentities(store);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]!.passkeyBacked).toBe(true);
+    expect(loaded[0]!.seedHex).toBeUndefined();
+
+    // Recover existing discoverable Passkey after clearing localStorage
+    const prfSecret = new Uint8Array(32).fill(0x7c);
+    const rawId = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
+    const recovered = await discoverExistingPasskeyIdentity({
+      isSecureContext: true,
+      store,
+      credentials: {
+        create: async () => {
+          throw new Error("should not call create during discover");
+        },
+        get: async () =>
+          ({
+            rawId,
+            getClientExtensionResults: () => ({ prf: { results: { first: prfSecret.buffer } } }),
+          }) as unknown as Credential,
+      },
+    });
+    expect(recovered.ok).toBe(true);
+    if (!recovered.ok) return;
+    expect(recovered.mode).toBe("unlocked");
+    expect(recovered.payAddress).toBe(deriveAnomaKeyringFromPrf(prfSecret).payAddress);
+    expect(map.has(PASSKEY_META_KEY)).toBe(true);
+    expect(map.get(PASSKEY_META_KEY)).not.toContain(recovered.seedHex);
+  });
+
+  it("P1-1 regression: low-price XAN 10-token 8-share group packet sizes split fee buffer cleanly before deposit (covers 2.65 XAN fee)", async () => {
+    await initSdkNode();
+    const logic = await TransferLogic.init(LIVE_BSC_PINS.transferLogicVerifyingKey);
+    const xan = findBscAssetBySymbol("XAN")!;
+    const verifiedXan = verifyLiveConfig(
+      {
+        chain: "bsc",
+        chainId: 56,
+        enabled: true,
+        protocolAdapterAddress: LIVE_BSC_PINS.protocolAdapter,
+        forwarderAddress: LIVE_BSC_PINS.forwarder,
+        transferLogicVerifyingKey: LIVE_BSC_PINS.transferLogicVerifyingKey,
+        ...LIVE_BSC_PINS.feePublicKeys,
+        tokens: [{ symbol: xan.symbol, name: xan.name, address: xan.address, decimals: xan.decimals, feeEnabled: true }],
+      },
+      xan,
+      18,
+    );
+
+    const buf = conservativeSplitFeeBufferWei(8, true, xan);
+    // Must easily cover ~2.65 XAN split fee (previously failed with 0.05 XAN!)
+    expect(buf).toBeGreaterThanOrEqual(parseUnits("5", 18)!);
+
+    const amounts = Array.from({ length: 8 }, () => parseUnits("1.25", 18)!); // 10 XAN total
+    const seed = randomSeed();
+    const mockClient = {
+      estimateFee: async () => ({ baseFee: parseUnits("2.65", 18)!.toString(10), percentageFee: "0" }),
+    } as unknown as import("@anomapay/api").TransferBackendClient;
+
+    const pre = await estimatePreWrapSplitBufferWei({
+      client: mockClient,
+      verified: verifiedXan,
+      logic,
+      wallet: "0xb892BaBCccf960df10f84830060B5287416e2939",
+      amounts,
+      pad: true,
+      seedBytes: seed,
+    });
+    expect(pre.quoteSource).toBe("live-estimate-fee");
+    expect(pre.splitBufferWei).toBeGreaterThan(parseUnits("2.65", 18)!);
+
+    // Building the real padded Tier-16 split with 2.65 XAN fee succeeds cleanly
+    const rk = rootKeyring(seed);
+    const wrap = draftLiveWrap({
+      logic,
+      pins: verifiedXan.pins,
+      token: xan,
+      wallet: "0xb892BaBCccf960df10f84830060B5287416e2939",
+      amount: parseUnits("10", 18)! + pre.splitBufferWei,
+      receiverPub: extractUserPublicKeys(rk),
+      createdRandSeed: deterministicRandSeed(seed, "step1"),
+    });
+    const split = buildLiveSplitParameters({
+      logic,
+      pins: verifiedXan.pins,
+      token: xan,
+      root: rk,
+      rootResource: wrap.createdResource,
+      S: seed,
+      amounts,
+      feeAmount: parseUnits("2.65", 18)!,
+      feePublicKeys: verifiedXan.feePublicKeys,
+      pad: true,
+      maxFeeAmount: 10n ** 26n,
+    });
+    expect(split.shares).toHaveLength(8);
+    expect(split.tier).toBe(16);
+  });
+
+  it("P1-6 regression: executeStep2Split resumes an existing step2RequestId without double-submitting transfer(), and handles failure cleanly", async () => {
+    await initSdkNode();
+    const logic = await TransferLogic.init(LIVE_BSC_PINS.transferLogicVerifyingKey);
+    const verified = makeVerifiedUsdt();
+    const seed = randomSeed();
+    const rk = rootKeyring(seed);
+    const amounts = [parseUnits("0.50", 18)!, parseUnits("0.50", 18)!];
+    const wrap = draftLiveWrap({
+      logic,
+      pins: verified.pins,
+      token: verified.token,
+      wallet: "0xb892BaBCccf960df10f84830060B5287416e2939",
+      amount: parseUnits("1.05", 18)!,
+      receiverPub: extractUserPublicKeys(rk),
+      createdRandSeed: deterministicRandSeed(seed, "step1"),
+    });
+
+    const lockRec: LivePendingRecord = {
+      v: 2,
+      phase: "WRAP_SETTLED",
+      wallet: "0xb892BaBCccf960df10f84830060B5287416e2939",
+      tokenSymbol: "USDT",
+      tokenAddress: verified.token.address,
+      tokenDecimals: 18,
+      seedHex: toHexStr(seed),
+      linkSeedHex: toHexStr(seed),
+      hasPassphrase: false,
+      amounts: amounts.map(a => a.toString(10)),
+      mode: "equal",
+      theme: "lunar",
+      distribution: "group",
+      pad: true,
+      message: "Step 2 resume test",
+      wrapAmountWei: parseUnits("1.05", 18)!.toString(10),
+      permit2NonceDec: "777",
+      permit2Deadline: 1_900_000_000,
+      step1Resource: wrap.createdResource,
+      step1WrapNullifier: wrap.wrapNullifier,
+      step1TxHash: `0x${"11".repeat(32)}`,
+      createdAt: 1_800_000_000,
+      updatedAt: 1_800_000_000,
+    };
+
+    let transferCalls = 0;
+    const timeoutClient = {
+      estimateFee: async () => ({ baseFee: "15000000000000000", percentageFee: "0" }),
+      transfer: async () => {
+        transferCalls++;
+        return { requestId: "req-step2-1" };
+      },
+      waitForLiveCompletion: async () => ({ state: "timeout" as const }),
+      transactionLiveStatus: async () => ({
+        raw: {},
+        parsed: { state: "completed" as const, txHash: `0x${"22".repeat(32)}` },
+      }),
+    } as unknown as import("@anomapay/api").TransferBackendClient;
+
+    // First attempt times out AFTER saving step2Shares & step2RequestId
+    await expect(executeStep2Split(lockRec, { client: timeoutClient, verified, logic })).rejects.toThrow(/timed out/i);
+    expect(transferCalls).toBe(1);
+    expect(lockRec.step2RequestId).toBe("req-step2-1");
+    expect(lockRec.step2Shares).toHaveLength(2);
+
+    // Second attempt resumes existing requestId via transactionLiveStatus WITHOUT calling transfer() again!
+    const resumed = await executeStep2Split(lockRec, { client: timeoutClient, verified, logic });
+    expect(transferCalls).toBe(1);
+    expect(resumed.step2TxHash).toBe(`0x${"22".repeat(32)}`);
+    expect(resumed.compactFragment.startsWith("v2.")).toBe(true);
+  });
+
+  it("P1-6 regression: claimFirstAvailableLiveShare auto-retries on nullifier collision and fails with ALL_SHARES_CLAIMED when exhausted", async () => {
+    const fakeShare = {
+      isEphemeral: false,
+      quantity: "100000000000000000",
+      logicRef: "AA==",
+      labelRef: "BB==",
+      valueRef: "CC==",
+      nonce: "DD==",
+      randSeed: "EE==",
+      nkCommitment: "FF==",
+    };
+    const packet: LiveInspectedPacket = {
+      decoded: {
+        S: new Uint8Array(32).fill(1),
+        token: LIVE_BSC_PINS.tokens.USDT,
+        pins: LIVE_BSC_PINS,
+        passphraseProtected: false,
+        mode: "equal",
+        theme: "lunar",
+        distribution: "group",
+        N: 2,
+        amounts: [100_000_000_000_000_000n, 100_000_000_000_000_000n],
+        total: 200_000_000_000_000_000n,
+        createdAt: 1_800_000_000,
+        parentNullifier: "aa".repeat(32),
+        shares: [fakeShare, fakeShare],
+        message: "Race test",
+      },
+      compactFragment: "v2.test",
+      shares: [
+        { index: 0, amount: 100_000_000_000_000_000n, nullifier: "00".repeat(32), claimed: false, share: fakeShare },
+        { index: 1, amount: 100_000_000_000_000_000n, nullifier: "11".repeat(32), claimed: false, share: fakeShare },
+      ],
+      nullifierSource: "worker",
+      nullifierSnapshotBlock: 142_465_000,
+      nullifierCount: 1568,
+    };
+
+    const tried: number[] = [];
+    const res = await claimFirstAvailableLiveShare({
+      packet,
+      mode: "shielded",
+      claimShareFn: async a => {
+        tried.push(a.shareIndex);
+        if (a.shareIndex === 0) throw new Error("nullifier already spent on-chain");
+        return {
+          mode: "shielded",
+          shareIndex: a.shareIndex,
+          tokenSymbol: "USDT",
+          tokenAddress: LIVE_BSC_PINS.tokens.USDT.address,
+          tokenDecimals: 18,
+          grossAmount: 100_000_000_000_000_000n,
+          feeAmount: 0n,
+          netAmount: 100_000_000_000_000_000n,
+          txHash: `0x${"33".repeat(32)}`,
+          requestId: "req-ok",
+          recipientLabel: "Browser Identity",
+          consumedNullifier: "11".repeat(32),
+          selectiveReceiptJson: "{}",
+        } satisfies LiveClaimResult;
+      },
+    });
+    expect(tried).toEqual([0, 1]);
+    expect(res.shareIndex).toBe(1);
+    expect(packet.shares.every(s => s.claimed)).toBe(true);
+
+    // Calling again when all shares are claimed throws ALL_SHARES_CLAIMED immediately
+    await expect(claimFirstAvailableLiveShare({ packet, mode: "shielded" })).rejects.toThrow("ALL_SHARES_CLAIMED");
+  });
+
+  it("P0-5 & P1-3 regressions: footer status honestly reflects degraded/lagging Worker, and Hero switches to Demo when Judge Packet is exhausted", async () => {
+    expect(formatFooterSyncStatus({ state: "healthy", toBlock: 142_465_000, gapBlocks: 15, source: "live-rpc" })).toBe(
+      "Durable Sync · #142465000 (lag 15 blks)",
+    );
+    expect(formatFooterSyncStatus({ state: "catching-up", toBlock: 142_460_000, gapBlocks: 1200, source: "live-rpc" })).toBe(
+      "Durable Sync: Catching up (lag 1200 blks)",
+    );
+    expect(formatFooterSyncStatus({ state: "degraded", toBlock: 142_392_614, gapBlocks: 4557, source: "unavailable" })).toBe(
+      "Durable Sync: Degraded (lag 4557 blks)",
+    );
+
+    const degradedFooter = await fetchWorkerSyncFooterStatus("https://worker.invalid", async () =>
+      new Response(
+        JSON.stringify({
+          v: 1,
+          chainId: 56,
+          forwarder: LIVE_BSC_PINS.forwarder,
+          windowBlocks: 1000,
+          fromBlock: 134_526_724,
+          toBlock: 142_392_614,
+          updatedAt: 1_800_000_000,
+          source: "unavailable",
+          degraded: true,
+          addressFree: true,
+          gapBlocks: 4557,
+          totalEvents: 274,
+          totalWraps: 119,
+          totalUnwraps: 155,
+          nonStandardEvents: 187,
+          mostCrowdedBucket: "1.00",
+          mostCrowdedK: 50,
+          buckets: [{ bucket: "1.00", amountWei: "1000000000000000000", wrapCount: 11, unwrapCount: 39, k: 50 }],
+          note: "degraded",
+        }),
+        { status: 200 },
+      ),
+    );
+    expect(degradedFooter.state).toBe("degraded");
+    expect(degradedFooter.gapBlocks).toBe(4557);
+
+    // Hero with judgeAllClaimed=true never shows "Claim Real Mainnet USDT"
+    const exhaustedHero = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), judgeAllClaimed: true },
+      "en",
+      buildFallbackAnonymitySnapshot(),
+    );
+    expect(exhaustedHero).not.toContain("Claim Real Mainnet USDT");
+    expect(exhaustedHero).toContain("Open Red Packet");
+    expect(exhaustedHero).toContain("Happy Year of the Goat (2027)");
   });
 });

@@ -27,7 +27,7 @@ const THEME_PALETTES: Record<EnvelopeTheme, { bg0: string; bg1: string; bg2: str
     bg2: "#8B1510",
     box: "#6F100B",
     subtitle: "LUNAR NEW YEAR 2027 · SHIELDED RED PACKET ON ANOMAPAY",
-    sealText: "YEAR OF THE HORSE",
+    sealText: "YEAR OF THE GOAT",
   },
   wedding: {
     bg0: "#8A1C3B",

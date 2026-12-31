@@ -31,6 +31,7 @@ import {
   MAX_LIVE_SPLIT_FEE_UNITS,
   MAX_LIVE_UNWRAP_FEE_UNITS,
   PERMIT2_ADDRESS,
+  maxPacketUnitsForAsset,
   type LiveChainPins,
   type LiveTokenPin,
 } from "./live-pins.js";
@@ -383,6 +384,8 @@ export interface DraftLiveWrapArgs {
   wrapNonce?: Uint8Array;
   /** Optional deterministic base64 32-byte randSeed for the created resource. */
   createdRandSeed?: string;
+  /** Optional override for per-asset single-packet safety cap. Defaults to `maxPacketUnitsForAsset(token)`. */
+  maxAmount?: bigint;
   rng?: FillRandom;
 }
 
@@ -471,6 +474,7 @@ export function draftLiveWrap(args: DraftLiveWrapArgs): LiveWrapDraft {
     logicRefHex: pins.transferLogicVerifyingKey,
     amount: args.amount,
     receiverPub: args.receiverPub,
+    maxAmount: args.maxAmount ?? maxPacketUnitsForAsset(args.token),
   };
   assertLiveWrapRequest(previewParams, checkArgs);
 

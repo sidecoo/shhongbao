@@ -62,7 +62,12 @@ export interface LivePendingRecord {
 export interface SavedBrowserIdentityRecord {
   v: 2;
   payAddress: string;
-  seedHex: string;
+  /**
+   * 64-hex local seed — persisted ONLY for non-Passkey local browser pockets.
+   * For WebAuthn Passkey PRF pockets (`passkeyBacked === true`), the derived seed stays strictly
+   * in memory and is NEVER written to localStorage; returning users unlock via Passkey PRF.
+   */
+  seedHex?: string;
   tokenSymbol: string;
   tokenAddress?: string;
   tokenDecimals?: number;
@@ -75,8 +80,40 @@ export interface SavedBrowserIdentityRecord {
   createdAt: number;
 }
 
+export type PendingRegiftStatus = "PREPARED" | "SUBMITTED" | "COMPLETED" | "FAILED";
+
+/**
+ * Crash-recovery lock persisted BEFORE calling `client.transfer()` during `regiftShieldedNote` (P0-3 fix).
+ * Ensures a timeout or closed tab can NEVER orphan funds sent to a freshly generated `#v2.`/`#v2p.` link seed.
+ */
+export interface PendingRegiftRecord {
+  v: 1;
+  id: string;
+  targetMode: "packet" | "pay-address";
+  tokenSymbol: string;
+  tokenAddress: string;
+  tokenDecimals: number;
+  amountUnits: string;
+  sourceNullifier: string;
+  nextLinkSeedHex?: string;
+  nextEffectiveSeedHex?: string;
+  hasPassphrase: boolean;
+  theme: EnvelopeTheme;
+  greeting: string;
+  createdResource: ShareResource;
+  compactFragment?: string;
+  shareUrl?: string;
+  recipientLabel: string;
+  requestId?: string;
+  txHash?: string;
+  status: PendingRegiftStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export const LIVE_LOCK_KEY = "shhongbao.live.pending.v2";
 export const LIVE_IDENTITIES_KEY = "shhongbao.live.identities.v2";
+export const LIVE_REGIFT_KEY = "shhongbao.live.regift.v1";
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -192,16 +229,21 @@ export function clearLiveLock(store: StorageLike | null = defaultStorage()): voi
   }
 }
 
-/** Persists a freshly generated Browser Identity seed BEFORE submitting a shielded claim (H5 fix). */
+/** Persists a freshly generated Browser Identity record BEFORE submitting a shielded claim (H5 fix; Passkey omits seedHex). */
 export function saveBrowserIdentityRecord(
   entry: SavedBrowserIdentityRecord,
   store: StorageLike | null = defaultStorage(),
 ): void {
   if (!store) return;
+  const sanitized: SavedBrowserIdentityRecord = entry.passkeyBacked
+    ? (({ seedHex: _omit, ...rest }) => rest)(entry)
+    : entry;
   const existing = loadBrowserIdentities(store);
-  const idx = existing.findIndex(x => x.seedHex === entry.seedHex && x.shareCommitment === entry.shareCommitment);
-  if (idx >= 0) existing[idx] = entry;
-  else existing.unshift(entry);
+  const idx = existing.findIndex(
+    x => x.payAddress === sanitized.payAddress && x.shareCommitment === sanitized.shareCommitment,
+  );
+  if (idx >= 0) existing[idx] = sanitized;
+  else existing.unshift(sanitized);
   try {
     store.setItem(LIVE_IDENTITIES_KEY, JSON.stringify(existing.slice(0, 20)));
   } catch {
@@ -216,16 +258,66 @@ export function loadBrowserIdentities(store: StorageLike | null = defaultStorage
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x): x is SavedBrowserIdentityRecord => {
+      if (!x || x.v !== 2 || typeof x.payAddress !== "string") return false;
+      if (x.passkeyBacked === true) {
+        return x.seedHex === undefined || (typeof x.seedHex === "string" && /^[0-9a-fA-F]{64}$/.test(x.seedHex));
+      }
+      return typeof x.seedHex === "string" && /^[0-9a-fA-F]{64}$/.test(x.seedHex);
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Loads pending/completed in-pool re-gift recovery locks (P0-3 fix). */
+export function loadPendingRegifts(store: StorageLike | null = defaultStorage()): PendingRegiftRecord[] {
+  if (!store) return [];
+  try {
+    const raw = store.getItem(LIVE_REGIFT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
     return parsed.filter(
-      (x): x is SavedBrowserIdentityRecord =>
+      (x): x is PendingRegiftRecord =>
         Boolean(x) &&
-        x.v === 2 &&
-        typeof x.payAddress === "string" &&
-        typeof x.seedHex === "string" &&
-        /^[0-9a-fA-F]{64}$/.test(x.seedHex),
+        x.v === 1 &&
+        typeof x.id === "string" &&
+        typeof x.tokenSymbol === "string" &&
+        typeof x.sourceNullifier === "string" &&
+        isValidShareResource(x.createdResource),
     );
   } catch {
     return [];
+  }
+}
+
+/** Persists a re-gift recovery record BEFORE calling `client.transfer()` and updates it across lifecycle transitions. */
+export function savePendingRegift(
+  record: PendingRegiftRecord,
+  store: StorageLike | null = defaultStorage(),
+): void {
+  if (!store) return;
+  const existing = loadPendingRegifts(store);
+  const next: PendingRegiftRecord = { ...record, updatedAt: Math.floor(Date.now() / 1000) };
+  const idx = existing.findIndex(x => x.id === next.id);
+  if (idx >= 0) existing[idx] = next;
+  else existing.unshift(next);
+  try {
+    store.setItem(LIVE_REGIFT_KEY, JSON.stringify(existing.slice(0, 20)));
+  } catch {
+    // ignore quota
+  }
+}
+
+export function removePendingRegift(id: string, store: StorageLike | null = defaultStorage()): void {
+  if (!store) return;
+  const filtered = loadPendingRegifts(store).filter(x => x.id !== id);
+  try {
+    if (filtered.length === 0) store.removeItem(LIVE_REGIFT_KEY);
+    else store.setItem(LIVE_REGIFT_KEY, JSON.stringify(filtered));
+  } catch {
+    // ignore
   }
 }
 

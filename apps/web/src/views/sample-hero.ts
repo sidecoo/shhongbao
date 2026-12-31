@@ -17,6 +17,9 @@ export interface SampleHeroState {
   demoClaimMode: "shielded" | "unwrap";
   showProverNote: boolean;
   claimedShareIndex: number;
+  /** True when the live judge packet's shares are all spent on-chain; swaps Hero CTA cleanly to interactive demo (P1-3). */
+  judgeAllClaimed: boolean;
+  judgeStatusChecked: boolean;
 }
 
 export function createInitialSampleHeroState(): SampleHeroState {
@@ -26,6 +29,8 @@ export function createInitialSampleHeroState(): SampleHeroState {
     demoClaimMode: "shielded",
     showProverNote: false,
     claimedShareIndex: 0,
+    judgeAllClaimed: false,
+    judgeStatusChecked: false,
   };
 }
 
@@ -89,7 +94,8 @@ export function renderSampleHeroHtml(
     stats: anonymityStats,
     minutesSincePacketCreated: 5,
   });
-  const liveJudgeAvailable = hasLiveJudgePacket(JUDGE_LIVE_PACKET);
+  const liveJudgeAvailable = hasLiveJudgePacket(JUDGE_LIVE_PACKET) && !state.judgeAllClaimed;
+  const judgeExhausted = hasLiveJudgePacket(JUDGE_LIVE_PACKET) && state.judgeAllClaimed;
   const themeClass = `theme-${state.theme}`;
 
   const themeTabs = `
@@ -105,7 +111,7 @@ export function renderSampleHeroHtml(
       ? `
         <div class="envelope-hero-inner">
           <div class="envelope-hero-top">
-            <span class="demo-pill">${esc(liveJudgeAvailable ? t(locale, "heroJudgeLiveBadge") : t(locale, "heroDemoBadge"))}</span>
+            <span class="demo-pill">${esc(liveJudgeAvailable ? t(locale, "heroJudgeLiveBadge") : judgeExhausted ? t(locale, "heroJudgeClaimedBadge") : t(locale, "heroDemoBadge"))}</span>
             <span class="mono" style="font-size:0.74rem;opacity:0.88;">${liveJudgeAvailable ? esc(`${JUDGE_LIVE_PACKET.shareCount} × ${JUDGE_LIVE_PACKET.perShareDisplay} · $0 Gas`) : "USDT · XAUM · NVDAB · $0 Gas"}</span>
           </div>
           ${themeTabs}
@@ -297,7 +303,7 @@ export function renderSampleHeroHtml(
               <summary>${esc(t(locale, "heroTechSummary"))}</summary>
               <div class="tech-drawer-body">
                 <p style="margin:0 0 0.5rem;font-size:0.83rem;color:var(--ink-2);">
-                  Settled directly on BSC Mainnet (<code>chainId 56</code>) against official AnomaPay ProtocolAdapter v2.0.2 (<code>0x96F77C…053b</code>), ERC-20 Forwarder (<code>0x4902fD…a607</code>), and zero-credential <code>pay.v2.prod.heliax.app</code> (35 official <code>feeEnabled</code> BSC tokens). Persistent SQLite Durable Object worker tracks nullifiers &amp; Same-Denomination Public Transfers with 0 skipped blocks.
+                  Settled directly on BSC Mainnet (<code>chainId 56</code>) against official AnomaPay ProtocolAdapter v2.0.2 (<code>0x96F77C…053b</code>), ERC-20 Forwarder (<code>0x4902fD…a607</code>), and zero-credential <code>pay.v2.prod.heliax.app</code> (35 official <code>feeEnabled</code> BSC tokens). Persistent SQLite Durable Object worker tracks nullifiers &amp; Same-Denomination Public Transfers with per-chunk cursor persistence and live block-lag reporting.
                 </p>
                 <div class="btn-row">
                   <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Upstream Issue #88 ↗</a>

@@ -25,6 +25,8 @@ export interface WorkerEnv {
   PRIMARY_RPC_URL?: string;
   SECONDARY_RPC_URL?: string;
   FALLBACK_RPC_URL?: string;
+  /** Optional archive-capable fallback RPC secret for deep historical catch-up. */
+  ARCHIVE_RPC_URL?: string;
   CONFIRMATION_LAG_BLOCKS?: string;
   MAX_RPC_DIVERGENCE_BLOCKS?: string;
   START_BLOCK?: string;
@@ -60,6 +62,8 @@ export interface NullifierSnapshot {
   nullifiers: string[];
   secondaryRpcVerified: boolean;
   secondaryRpcBlock: number | null;
+  chainHead?: number | null;
+  gapBlocks?: number | null;
   advisory: string;
 }
 
@@ -70,6 +74,9 @@ export interface SyncReport {
   fromBlock: number;
   toBlock: number;
   confirmedHead: number | null;
+  chainHead?: number | null;
+  gapBlocks?: number | null;
+  chunksPersisted?: number;
   addedNullifiers: number;
   totalNullifiers: number;
   secondaryRpcVerified: boolean;
@@ -99,6 +106,7 @@ export interface AnonymityStatsSnapshot {
   addressFree: true;
   metricLabel?: string;
   includesProjectTxCount?: number;
+  chainHead?: number;
   gapBlocks?: number;
   storageBackend?: string;
   totalEvents: number;

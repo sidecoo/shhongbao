@@ -1,26 +1,26 @@
-# Shhongbao — Technical Design v0.2
+# Shhongbao — Technical Design v0.6
 
-Private group and personal red packets built on the **AnomaPay Resource Machine** (BNB Smart Chain). One sender funds shielded shares inside AnomaPay's shielded pool; recipients open a chat link and claim without installing an app, without holding gas, and without exposing their wallet address or share amount on BSC.
+Private personal (1-to-1) and group red packets built on the **AnomaPay Resource Machine** (BNB Smart Chain Mainnet, `chainId 56`). One sender funds shielded shares inside AnomaPay's shielded pool via zero-credential Permit2 Beta (`https://pay.v2.prod.heliax.app`, 35 official `feeEnabled` BSC assets); recipients open a zero-backend `#v2.`/`#v2p.` chat link and claim without installing an app, without holding BNB gas, and without exposing their wallet address or share amount on BSC.
 
-Every claim in this document matches the code in this repository. Components running against `@anomapay/mock-backend` pending Heliax mainnet credentials are explicitly labelled **simulated**.
+Every claim in this document matches the shipped v6 codebase and the 6 verified BSC Mainnet settlements in `evidence.json`. The optional offline sandbox mode running against `@anomapay/mock-backend` is explicitly labelled **simulated**.
 
 ---
 
 ## 1. Architecture Overview
 
 ```text
-┌──────────────────────────────┐     PUT/GET /m/:id (padded ciphertext + upload sig)
+┌──────────────────────────────┐     GET /nullifiers & GET /anonymity-stats
 │  Static Web App (apps/web)   │ ──────────────────────────────────────────────────► ┌────────────────────────────┐
-│  Vite + TS · Zero CDNs · CSP │ ◄────────────────────────────────────────────────── │ Cloudflare Worker          │
-│  @anomaorg/anoma-app-sdk     │     GET /nullifiers (full cached set, advisory)     │ (packages/worker + KV)     │
+│  Vite + TS · Zero CDNs · CSP │ ◄────────────────────────────────────────────────── │ Cloudflare Worker v6.1.0   │
+│  @anomaorg/anoma-app-sdk     │     (Sandbox only: PUT/GET /m/:id ciphertext)       │ (SQLite Durable Object)    │
 │  @anomapay/core              │                                                     │ Blind to S, K_m, amounts   │
 └──────────────┬───────────────┘                                                     └─────────────┬──────────────┘
                │                                                                                   │ Dual-RPC cron sync
-               │ Ordered resources[] Parameters (witness visible to prover during proving)         │ (primary + secondary)
+               │ Ordered resources[] Parameters (witness visible to prover during proving)         │ (per-chunk DO cursor)
                ▼                                                                                   ▼
 ┌──────────────────────────────┐     Shielded ActionExecuted tx                      ┌────────────────────────────┐
-│ AnomaPay Backend & Indexer   │ ──────────────────────────────────────────────────► │ BNB Smart Chain (chain 56) │
-│ (Heliax live / MockBackend)  │                                                     │ PA: 0x96F77C…053b          │
+│ AnomaPay v2 Backend & Indexer│ ──────────────────────────────────────────────────► │ BNB Smart Chain (chain 56) │
+│ (pay.v2.prod.heliax.app)     │                                                     │ PA: 0x96F77C…053b          │
 └──────────────────────────────┘                                                     │ Forwarder: 0x4902fD…a607   │
                                                                                      └────────────────────────────┘
 ```
@@ -105,5 +105,5 @@ Changing any constant below requires opening `v2` while preserving `v1` decoding
 Full actor-by-actor matrix: [`THREAT-MODEL.md`](../THREAT-MODEL.md) and [`visibility.json`](../visibility.json).
 
 - **AnomaPay proving operator (Heliax / Vast.ai provers):** Sees the unencrypted witness (sender/receiver public keys, nullifier keys, asset, amounts) during proof generation. Cannot forge spends because authority private keys never leave the client.
-- **Small BSC anonymity set today:** Measured 20 `ActionExecuted` events across ~72 h on production PA `0x96F77C57a9fD3C3bD9fa249dEd3D81335BFD053b`, making timing correlation cheap. Surfaced directly in the UI and threat model.
+- **Small BSC anonymity set today:** Measured 274 USDT/USDC public Forwarder wraps/unwraps through block `142,464,710` (2026-12-31; includes 4 from this project; 45.9% unique-amount exits), making timing and rare-amount correlation cheap. Surfaced directly in the UI and threat model.
 - **No on-chain time lock:** `TransferLogic` has no expiry predicate; expiry is a UI convention and the sender can reclaim unclaimed shares at any time using the Recovery Pack.

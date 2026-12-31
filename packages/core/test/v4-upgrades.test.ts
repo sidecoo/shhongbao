@@ -16,7 +16,7 @@ describe("v4 historical BSC Forwarder snapshot & plain-language pre-claim guidan
   it("exposes verified address-free BSC Forwarder historical counts with consistent accounting", () => {
     expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.chainId).toBe(56);
     expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.fromBlock).toBe(134_526_724);
-    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.toBlock).toBe(142_325_500);
+    expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.toBlock).toBe(142_464_710);
     expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.includesProjectTxCount).toBe(4);
     expect(HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalWraps + HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalUnwraps).toBe(
       HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents,
@@ -94,13 +94,13 @@ describe("v4 AES-256-GCM .shhongbao encrypted live recovery backup", () => {
   });
 
   it("encrypts and decrypts .shhongbao recovery JSON with scrypt + AES-256-GCM and hides plaintext seed", () => {
-    const encrypted = encryptLiveRecoveryPack(samplePack, "horse-2026-secret", { N: 1024 });
+    const encrypted = encryptLiveRecoveryPack(samplePack, "goat-2027-secret", { N: 1024 });
     expect(isEncryptedRecoveryPack(encrypted)).toBe(true);
     expect(isEncryptedRecoveryPack(samplePack)).toBe(false);
     expect(encrypted).not.toContain("ab".repeat(32));
     expect(encrypted).not.toContain("shhongbao-live-recovery");
 
-    const decrypted = decryptLiveRecoveryPack(encrypted, "horse-2026-secret");
+    const decrypted = decryptLiveRecoveryPack(encrypted, "goat-2027-secret");
     expect(decrypted).toBe(samplePack);
   });
 

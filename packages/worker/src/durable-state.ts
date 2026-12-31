@@ -66,6 +66,22 @@ export class ShhongbaoStateDO {
       const ttlRaw = url.searchParams.get("ttl");
       const ttl = ttlRaw ? Number.parseInt(ttlRaw, 10) : 0;
       const expiresAt = Number.isFinite(ttl) && ttl > 0 ? now + ttl : null;
+      const ifNotExists = url.searchParams.get("nx") === "1";
+      if (ifNotExists) {
+        // Atomic cleanup of expired row + INSERT OR IGNORE for single-writer write-once guarantee
+        this.sql.exec("DELETE FROM kv_store WHERE k = ? AND expires_at IS NOT NULL AND expires_at > 0 AND expires_at <= ?", key, now);
+        const existing = this.sql.exec("SELECT 1 AS present FROM kv_store WHERE k = ?", key).toArray();
+        if (existing.length > 0) {
+          return new Response("conflict", { status: 409 });
+        }
+        this.sql.exec(
+          "INSERT OR IGNORE INTO kv_store (k, v, expires_at) VALUES (?, ?, ?)",
+          key,
+          value,
+          expiresAt,
+        );
+        return new Response("ok", { status: 200 });
+      }
       this.sql.exec(
         "INSERT OR REPLACE INTO kv_store (k, v, expires_at) VALUES (?, ?, ?)",
         key,

@@ -187,13 +187,14 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         primaryRpcUrl: env.PRIMARY_RPC_URL,
         secondaryRpcUrl: env.SECONDARY_RPC_URL,
         fallbackRpcUrl: env.FALLBACK_RPC_URL,
+        archiveRpcUrl: env.ARCHIVE_RPC_URL,
         protocolAdapter: env.PROTOCOL_ADAPTER ?? DEFAULT_PROTOCOL_ADAPTER,
         actionExecutedTopic: env.ACTION_EXECUTED_TOPIC ?? DEFAULT_ACTION_EXECUTED_TOPIC,
         chainId: Number(env.CHAIN_ID ?? "56") || 56,
         confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
         maxDivergenceBlocks: parseBoundedInt(env.MAX_RPC_DIVERGENCE_BLOCKS, 20, 0, 500),
         maxBlockSpan: 1_000,
-        maxChunksPerRun: 5,
+        maxChunksPerRun: 6,
         ...(env.START_BLOCK ? { startBlock: parseBoundedInt(env.START_BLOCK, 0, 0, Number.MAX_SAFE_INTEGER) } : {}),
         fetchFn: options.fetchFn,
         now: nowSec,
@@ -217,6 +218,7 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
       primaryRpcUrl: env.PRIMARY_RPC_URL,
       secondaryRpcUrl: env.SECONDARY_RPC_URL,
       fallbackRpcUrl: env.FALLBACK_RPC_URL,
+      archiveRpcUrl: env.ARCHIVE_RPC_URL,
       chainId,
       forwarder,
       confirmationLagBlocks: parseBoundedInt(env.CONFIRMATION_LAG_BLOCKS, DEFAULT_CONFIRMATION_LAG, 1, 256),
@@ -273,11 +275,24 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         snap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
       }
       const anonSnap = await readCachedAnonymityStats(kv);
+      const chainHead = anonSnap?.chainHead ?? snap.chainHead ?? null;
+      const nullifierGapBlocks =
+        snap.gapBlocks !== undefined && snap.gapBlocks !== null
+          ? snap.gapBlocks
+          : chainHead !== null && snap.toBlock > 0
+            ? Math.max(0, chainHead - snap.toBlock)
+            : null;
+      const anonymityGapBlocks =
+        anonSnap?.gapBlocks !== undefined
+          ? anonSnap.gapBlocks
+          : chainHead !== null && anonSnap && anonSnap.toBlock > 0
+            ? Math.max(0, chainHead - anonSnap.toBlock)
+            : null;
       return jsonResponse(
         200,
         {
           ok: true,
-          version: "6.0.0",
+          version: "6.1.0",
           service: "shhongbao-worker",
           storageBackend: backend,
           logsRequests: false,
@@ -293,9 +308,13 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
           nullifierCount: snap.nullifiers.length,
           syncedToBlock: snap.toBlock,
           syncedFromBlock: snap.fromBlock,
+          chainHead,
+          nullifierGapBlocks,
           secondaryRpcVerified: snap.secondaryRpcVerified,
           anonymityToBlock: anonSnap?.toBlock ?? 0,
-          anonymityGapBlocks: anonSnap?.gapBlocks ?? 0,
+          anonymityGapBlocks,
+          anonymitySource: anonSnap?.source ?? "unavailable",
+          anonymityDegraded: anonSnap ? anonSnap.degraded : true,
           lastSyncNote: lastSyncNote === "idle" && snap.toBlock > 0 ? "persisted-durable-sync" : lastSyncNote,
         },
         cors,
@@ -416,11 +435,13 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
     // ---- Full Nullifier Set Snapshot (Spec 3.3.3: client compares locally) ----
     if (method === "GET" && path === "/nullifiers") {
       const preSnap = await readNullifierSnapshot(kv, chainId, protocolAdapter);
+      const isLagging = preSnap.toBlock === 0 || (preSnap.gapBlocks ?? 0) > 300;
+      const minCooldown = isLagging ? 5 : 20;
       const needsRefresh =
         Boolean(env.PRIMARY_RPC_URL) &&
         Boolean(env.SECONDARY_RPC_URL) &&
-        (preSnap.toBlock === 0 || nowSec() - preSnap.updatedAt >= 60) &&
-        nowSec() - lastLiveSyncSec >= 20 &&
+        (isLagging || nowSec() - preSnap.updatedAt >= 60) &&
+        nowSec() - lastLiveSyncSec >= minCooldown &&
         (backend === "durable-object-sqlite" || backend === "memory");
       if (needsRefresh) {
         if (!inFlightNullifierSync) {
@@ -440,21 +461,24 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
     // ---- Address-Free Forwarder Same-Denomination Public Transfers Histogram ----
     if (method === "GET" && path === "/anonymity-stats") {
       const now = nowSec();
-      if (cachedAnonymityStats && now - lastAnonymitySyncSec < ANONYMITY_REFRESH_INTERVAL_SEC) {
-        return jsonResponse(200, cachedAnonymityStats, cors, {
+      const cacheIsFreshAndCaughtUp = (s: AnonymityStatsSnapshot | null, ageSec: number): boolean =>
+        Boolean(s && !s.degraded && s.source === "live-rpc" && (s.gapBlocks ?? 0) <= 300 && ageSec < ANONYMITY_REFRESH_INTERVAL_SEC);
+
+      if (cacheIsFreshAndCaughtUp(cachedAnonymityStats, now - lastAnonymitySyncSec)) {
+        return jsonResponse(200, cachedAnonymityStats!, cors, {
           "cache-control": ANONYMITY_CACHE_CONTROL,
-          "x-shhongbao-source": cachedAnonymityStats.source,
+          "x-shhongbao-source": cachedAnonymityStats!.source,
           "x-shhongbao-address-free": "true",
           "x-shhongbao-storage": backend,
         });
       }
       const kvCached = await readCachedAnonymityStats(kv);
-      if (kvCached && now - kvCached.updatedAt < ANONYMITY_REFRESH_INTERVAL_SEC) {
+      if (cacheIsFreshAndCaughtUp(kvCached, now - (kvCached?.updatedAt ?? 0))) {
         cachedAnonymityStats = kvCached;
         lastAnonymitySyncSec = now;
-        return jsonResponse(200, kvCached, cors, {
+        return jsonResponse(200, kvCached!, cors, {
           "cache-control": ANONYMITY_CACHE_CONTROL,
-          "x-shhongbao-source": kvCached.source,
+          "x-shhongbao-source": kvCached!.source,
           "x-shhongbao-address-free": "true",
           "x-shhongbao-storage": backend,
         });
@@ -465,12 +489,14 @@ export function createWorkerApp(options: WorkerAppOptions = {}) {
         });
       }
       const fresh = await inFlightAnonymitySync;
-      if (!fresh.degraded) {
+      if (!fresh.degraded && (fresh.gapBlocks ?? 0) <= 300) {
         cachedAnonymityStats = fresh;
         lastAnonymitySyncSec = nowSec();
+      } else {
+        cachedAnonymityStats = null;
       }
       return jsonResponse(200, fresh, cors, {
-        "cache-control": fresh.degraded ? "no-store" : ANONYMITY_CACHE_CONTROL,
+        "cache-control": fresh.degraded || (fresh.gapBlocks ?? 0) > 300 ? "no-store" : ANONYMITY_CACHE_CONTROL,
         "x-shhongbao-source": fresh.source,
         "x-shhongbao-address-free": "true",
         "x-shhongbao-storage": backend,
