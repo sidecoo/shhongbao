@@ -34,12 +34,16 @@ import type { SplitMode } from "./split.js";
  * Wire prefix (identical for v2 and v3 bodies — 100% backward-compatible!):
  *  - `v2.<base64url(seed32 || rawPayload)>` (direct bearer link)
  *  - `v2p.<base64url(salt32 || gcmNonce12 || aesGcm(manifestKey(passphraseSeed(salt32, pw)), rawPayload))>`
+ *  - `v2e.<base64url(salt32 || gcmNonce12 || aesGcm(manifestKey(passphraseSeed(salt32, pw)), seed32 || rawPayload))>`
+ *    (passphrase-encrypted wrapper around an already-funded `v2.` bearer payload, allowing passphrase gating without re-splitting on-chain)
  */
 export const COMPACT_DIRECT_PREFIX = "v2.";
 export const COMPACT_PASSPHRASE_PREFIX = "v2p.";
+export const COMPACT_ENCRYPTED_PREFIX = "v2e.";
 const COMPACT_FORMAT_VERSION_V2 = 2;
 const COMPACT_FORMAT_VERSION_V3 = 3;
 const COMPACT_AAD = utf8("shhongbao/v2/compact-fragment");
+const COMPACT_ENCRYPTED_AAD = utf8("shhongbao/v2e/encrypted-fragment");
 const MAX_MESSAGE_BYTES = 120;
 
 export type EnvelopeTheme = "lunar" | "wedding" | "team";
@@ -254,17 +258,53 @@ export function encodeCompactFragment(input: CompactPacketInput): string {
   return `${COMPACT_DIRECT_PREFIX}${toBase64Url(concat([input.S, body]))}`;
 }
 
-/** Fast inspection without decrypting or running scrypt: detects v2 direct vs v2p passphrase vs legacy v1. */
+/**
+ * Wraps an existing direct `v2.` compact fragment (containing `S_eff || body`) in an authenticated
+ * `scrypt(N=2^17, r=8, p=1)` + `AES-256-GCM` passphrase envelope (`v2e.`).
+ * Lets an already-funded on-chain packet be distributed safely with passphrase protection without
+ * exposing `S_eff` or share metadata in public source or chat logs.
+ */
+export function encodeEncryptedCompactFragment(
+  directV2Fragment: string,
+  passphrase: string,
+  opts: { salt?: Uint8Array; nonce?: Uint8Array; rng?: FillRandom } = {},
+): string {
+  const clean = directV2Fragment.trim().replace(/^#/, "");
+  if (!clean.startsWith(COMPACT_DIRECT_PREFIX)) {
+    throw new CompactFragmentError("encodeEncryptedCompactFragment requires a v2. direct fragment");
+  }
+  const pw = passphrase.trim();
+  if (!pw) throw new CompactFragmentError("passphrase must be non-empty");
+  let plainBytes: Uint8Array;
+  try {
+    plainBytes = fromBase64Url(clean.slice(COMPACT_DIRECT_PREFIX.length));
+  } catch {
+    throw new CompactFragmentError("invalid base64url in direct v2 fragment");
+  }
+  if (plainBytes.length < FROZEN.seedLength + 40) {
+    throw new CompactFragmentError("direct v2 fragment too short");
+  }
+  const rng = opts.rng ?? csprng;
+  const salt = opts.salt ?? rng(new Uint8Array(FROZEN.seedLength));
+  const nonce = opts.nonce ?? rng(new Uint8Array(12));
+  if (salt.length !== FROZEN.seedLength) throw new CompactFragmentError("salt must be 32 bytes");
+  if (nonce.length !== 12) throw new CompactFragmentError("nonce must be 12 bytes");
+  const key = manifestKey(passphraseSeed(salt, pw));
+  const ct = gcm(key, nonce, COMPACT_ENCRYPTED_AAD).encrypt(plainBytes);
+  return `${COMPACT_ENCRYPTED_PREFIX}${toBase64Url(concat([salt, nonce, ct]))}`;
+}
+
+/** Fast inspection without decrypting or running scrypt: detects v2 direct vs v2p/v2e passphrase vs legacy v1. */
 export function classifyFragment(fragment: string): "v2-direct" | "v2-passphrase" | "v1-legacy" | "unknown" {
   const clean = fragment.trim().replace(/^#/, "");
-  if (clean.startsWith(COMPACT_PASSPHRASE_PREFIX)) return "v2-passphrase";
+  if (clean.startsWith(COMPACT_PASSPHRASE_PREFIX) || clean.startsWith(COMPACT_ENCRYPTED_PREFIX)) return "v2-passphrase";
   if (clean.startsWith(COMPACT_DIRECT_PREFIX)) return "v2-direct";
   if (/^[A-Za-z0-9_-]{43}(?:\.[A-Za-z0-9_-]{22})?$/.test(clean)) return "v1-legacy";
   return "unknown";
 }
 
 /**
- * Decodes a compact URL `#fragment` (both v2 USDT/USDC and v3 35-asset/themed bodies)
+ * Decodes a compact URL `#fragment` (both v2 USDT/USDC and v3 35-asset/themed bodies, plus v2p/v2e passphrase envelopes)
  * and deterministically reconstructs all `ShareResource`s using `S`, `parentNullifier`, and pinned BSC constants.
  */
 export function decodeCompactFragment(
@@ -274,11 +314,16 @@ export function decodeCompactFragment(
   const pins = opts.pins ?? LIVE_BSC_PINS;
   const catalog = opts.assetCatalog ?? BSC_OFFICIAL_ASSETS;
   const clean = fragment.trim().replace(/^#/, "");
+  const isEncryptedWrap = clean.startsWith(COMPACT_ENCRYPTED_PREFIX);
   const isPassphrase = clean.startsWith(COMPACT_PASSPHRASE_PREFIX);
   const isDirect = clean.startsWith(COMPACT_DIRECT_PREFIX);
-  if (!isPassphrase && !isDirect) throw new CompactFragmentError("not a v2 compact fragment");
+  if (!isEncryptedWrap && !isPassphrase && !isDirect) throw new CompactFragmentError("not a v2 compact fragment");
 
-  const payloadStr = isPassphrase ? clean.slice(COMPACT_PASSPHRASE_PREFIX.length) : clean.slice(COMPACT_DIRECT_PREFIX.length);
+  const payloadStr = isEncryptedWrap
+    ? clean.slice(COMPACT_ENCRYPTED_PREFIX.length)
+    : isPassphrase
+      ? clean.slice(COMPACT_PASSPHRASE_PREFIX.length)
+      : clean.slice(COMPACT_DIRECT_PREFIX.length);
   let raw: Uint8Array;
   try {
     raw = fromBase64Url(payloadStr);
@@ -291,7 +336,27 @@ export function decodeCompactFragment(
   let effectiveSeed: Uint8Array;
   let body: Uint8Array;
 
-  if (isPassphrase) {
+  if (isEncryptedWrap) {
+    const pw = opts.passphrase?.trim();
+    if (!pw) throw new CompactFragmentError("PASSPHRASE_REQUIRED");
+    if (raw.length < FROZEN.seedLength + 12 + 16 + FROZEN.seedLength) {
+      throw new CompactFragmentError("truncated encrypted passphrase envelope");
+    }
+    const key = manifestKey(passphraseSeed(seedPart, pw));
+    const nonce = raw.subarray(FROZEN.seedLength, FROZEN.seedLength + 12);
+    const ct = raw.subarray(FROZEN.seedLength + 12);
+    let plain: Uint8Array;
+    try {
+      plain = gcm(key, nonce, COMPACT_ENCRYPTED_AAD).decrypt(ct);
+    } catch {
+      throw new CompactFragmentError("WRONG_PASSPHRASE");
+    }
+    if (plain.length < FROZEN.seedLength + 40) {
+      throw new CompactFragmentError("decrypted fragment too short");
+    }
+    effectiveSeed = plain.subarray(0, FROZEN.seedLength);
+    body = plain.subarray(FROZEN.seedLength);
+  } else if (isPassphrase) {
     const pw = opts.passphrase?.trim();
     if (!pw) throw new CompactFragmentError("PASSPHRASE_REQUIRED");
     if (raw.length < FROZEN.seedLength + 12 + 16) throw new CompactFragmentError("truncated passphrase envelope");
@@ -423,7 +488,7 @@ export function decodeCompactFragment(
 
   return {
     S: new Uint8Array(effectiveSeed),
-    passphraseProtected: isPassphrase,
+    passphraseProtected: isPassphrase || isEncryptedWrap,
     token,
     pins,
     mode,

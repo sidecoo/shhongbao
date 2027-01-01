@@ -66,9 +66,12 @@ export interface AnonymityStatsSnapshot {
 /**
  * Verified address-free historical BSC Mainnet AnomaPay Forwarder (`0x4902fDf89CaA9F5957892367FE6ef2fa65Daa607`)
  * USDT/USDC Same-Denomination Public Transfers baseline across BSC blocks 134,526,724 -> 142,464,710
- * (274 real wraps/unwraps verified on-chain through 2026-12-31; includes 4 from this project; 0 user addresses).
+ * (274 real wraps/unwraps verified on-chain through 2026-12-31; includes 4 from this project in the
+ * pre-Wave-C2 baseline, plus 2 more USDT wraps in Wave C2 Flow A & Flow B = 6 total through live head; 0 user addresses).
  * Standard buckets include exact denominations, the +0.05 wrap buffer, and fee-netted unwraps within <= 0.025 USDT/USDC.
  */
+export const CURRENT_PROJECT_USDT_TX_COUNT = 6;
+
 export const HISTORICAL_BSC_FORWARDER_SNAPSHOT = Object.freeze({
   capturedAt: "2026-12-31",
   chainId: 56 as const,
@@ -81,7 +84,10 @@ export const HISTORICAL_BSC_FORWARDER_SNAPSHOT = Object.freeze({
   nonStandardEvents: 187,
   uniqueUnwrapK1Count: 68,
   uniqueUnwrapK1Pct: 45.9,
+  /** Historical pre-Wave-C2 baseline (through block 142,464,710) includes 4 transfers from this project. */
   includesProjectTxCount: 4,
+  /** Cumulative total including Wave C2 Flow A & B USDT wraps (blocks 142,532,916 & 142,533,328). */
+  liveIncludesProjectTxCount: CURRENT_PROJECT_USDT_TX_COUNT,
   buckets: Object.freeze([
     { bucket: "0.50", amountWei: "500000000000000000", wrapCount: 2, unwrapCount: 3, k: 5 },
     { bucket: "1.00", amountWei: "1000000000000000000", wrapCount: 11, unwrapCount: 39, k: 50 },
@@ -180,7 +186,7 @@ export function buildFallbackAnonymitySnapshot(nowSec = 0, reason?: string): Ano
     degraded: true,
     addressFree: true,
     metricLabel: "Same-Denomination Public Transfers",
-    includesProjectTxCount: HISTORICAL_BSC_FORWARDER_SNAPSHOT.includesProjectTxCount,
+    includesProjectTxCount: CURRENT_PROJECT_USDT_TX_COUNT,
     totalEvents: 0,
     totalWraps: 0,
     totalUnwraps: 0,
@@ -378,11 +384,12 @@ export function evaluatePreClaimPrivacyGuidance(args: {
   });
 
   if (matched && bucketRow && bucketRow.k >= 5) {
+    const selfCount = stats.includesProjectTxCount ?? CURRENT_PROJECT_USDT_TX_COUNT;
     checks.push({
       id: "amount",
       status: "good",
       title: `Common public denomination (${matched} ${tokenSymbol} · ${bucketRow.k} transfers)`,
-      detail: `Matches ${bucketRow.k} observed same-denomination BSC Forwarder transfers (not unique people; includes ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.includesProjectTxCount} from this project), avoiding the ${k1Pct.toFixed(0)}% of historical exits that appear only once.`,
+      detail: `Matches ${bucketRow.k} observed same-denomination BSC Forwarder transfers (not unique people; includes ${selfCount} from this project), avoiding the ${k1Pct.toFixed(0)}% of historical exits that appear only once.`,
     });
   } else {
     checks.push({

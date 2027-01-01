@@ -387,9 +387,30 @@
     "category": "baseline",
     "operation": "public_red_packet",
     "verificationStatus": "receipt_checked",
+    "blockNumber": 136743605,
     "ref": "0xd4134049ac9b2f7d55ae19be67159091b80c6c970949cc7eb6429b4975c6013a",
-    "what": "Measured public baseline example: AgcRedPackets #1 on BSC mainnet (1,000 claims, 1,000 addresses, all amounts & creator public; 28 sampled claimers funded by 0x4e1e...cc16)",
+    "what": "Measured public baseline creation tx: AgcRedPackets #1 on BSC mainnet (block 136,743,605; creator 0x5364...66c2 deposits 10,000,000 AGC for 1,000 plaintext shares to escrow contract 0x23ce...7dfe)",
     "at": "2026-11-20T00:00:00Z"
+  },
+  {
+    "kind": "tx",
+    "chain": "bsc",
+    "protocol": "public-baseline",
+    "networkId": 56,
+    "category": "baseline",
+    "operation": "public_red_packet_claim",
+    "verificationStatus": "receipt_checked",
+    "blockNumber": 136744433,
+    "ref": "0xb017795a45e968af9a1b171c92cad05e0a41610ad684278b1217fb2672dc23a4",
+    "what": "Measured public baseline Claim #1 tx: AgcRedPackets #1 on BSC mainnet (block 136,744,433; claimer EOA 0xadf6...47cc pays BNB gas and publicly receives 8,197.46 AGC with 999 shares remaining — 1/1 [100%] recipient exposed vs. 0/1 [0%] on Shhongbao shielded claims)",
+    "at": "2026-11-20T00:00:00Z"
+  },
+  {
+    "kind": "audit",
+    "chain": "bsc",
+    "ref": "evidence/openings.json",
+    "what": "Public zero-secret Receipt v2 cryptographic ARM note-opening proofs for settled BSC Mainnet Flows B (0.20 USDT Claim B + B->C in-pool relay linkage), C (20 XAN), and D (0.00015 XAUM gold); verified live against BSC Mainnet ActionExecuted logs with +1 wei tamper and forged 1,000,000 USDT rejection in npm run proof",
+    "at": "2027-01-01T13:00:00Z"
   },
   {
     "kind": "audit",

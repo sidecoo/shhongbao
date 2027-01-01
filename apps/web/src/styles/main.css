@@ -265,7 +265,7 @@ li {
 .main-shell {
   max-width: var(--max-width);
   margin: 0 auto;
-  padding: 1.75rem 1.25rem 4rem;
+  padding: 1.05rem 1.25rem 3.5rem;
 }
 
 .honesty-ribbon {
@@ -311,17 +311,17 @@ li {
 h1 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(1.75rem, 3vw, 2.35rem);
+  font-size: clamp(1.5rem, 2.5vw, 2.02rem);
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.14;
+  line-height: 1.13;
 }
 
 .page-lead {
-  margin: 0.45rem 0 0;
-  max-width: 68ch;
+  margin: 0.32rem 0 0;
+  max-width: 72ch;
   color: var(--ink-2);
-  font-size: 0.96rem;
+  font-size: 0.92rem;
 }
 
 h2 {
@@ -366,6 +366,8 @@ h3 {
   border-radius: var(--radius-md);
   padding: 1.35rem;
   box-shadow: var(--shadow-sheet);
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .sheet-accent {
@@ -382,6 +384,21 @@ h3 {
   border: 1px solid var(--rule);
   border-radius: var(--radius-sm);
   padding: 0.95rem 1.05rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.inline-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.inline-input-row > input {
+  flex: 1 1 0;
+  min-inline-size: 0;
 }
 
 .stat-card {
@@ -533,11 +550,12 @@ input:invalid:user-invalid {
 
 .btn {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
   min-block-size: 40px;
+  max-inline-size: 100%;
   padding: 0.55rem 1.05rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--rule-strong);
@@ -548,7 +566,8 @@ input:invalid:user-invalid {
   font-weight: 650;
   cursor: pointer;
   text-decoration: none;
-  overflow-wrap: normal;
+  text-align: center;
+  overflow-wrap: break-word;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
@@ -667,12 +686,15 @@ input:invalid:user-invalid {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding: 0.16rem 0.55rem;
+  padding: 0.18rem 0.55rem;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 700;
   letter-spacing: 0.02em;
-  white-space: nowrap;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
   border: 1px solid transparent;
 }
 
@@ -1114,23 +1136,28 @@ textarea {
 /* ---- v4 Consumer Hero, Side-by-Side Contrast & Native <details> Drawers ---- */
 
 .hero-section {
-  margin-bottom: 1.75rem;
+  margin-bottom: 1.4rem;
 }
 
 .hero-intro {
-  margin-bottom: 1.15rem;
+  margin-bottom: 0.7rem;
 }
 
 .hero-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: 1.25rem;
+  gap: 1rem;
   align-items: start;
 }
 
 .hero-proof-col {
   display: grid;
-  gap: 1rem;
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+
+.hero-compact-sheet {
+  padding: 0.88rem 1.02rem;
 }
 
 .envelope-hero-card {
@@ -1138,10 +1165,11 @@ textarea {
   border-radius: var(--radius-lg);
   background: linear-gradient(155deg, #c8281e 0%, #8f160f 100%);
   color: #fcf7ee;
-  padding: 1.6rem 1.5rem;
+  padding: 1.15rem 1.25rem;
   border: 1px solid #75110b;
   box-shadow: 0 12px 32px rgba(156, 28, 20, 0.22);
   overflow: hidden;
+  min-inline-size: 0;
 }
 
 .envelope-hero-card::before {
@@ -1163,58 +1191,64 @@ textarea {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .demo-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.2rem 0.65rem;
+  padding: 0.18rem 0.6rem;
   border-radius: 999px;
   background: rgba(252, 247, 238, 0.16);
   border: 1px solid rgba(244, 212, 146, 0.55);
   color: #fff6df;
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 .envelope-hero-greeting {
-  margin: 1.15rem 0 0.35rem;
+  margin: 0.65rem 0 0.25rem;
   font-family: var(--font-display);
-  font-size: clamp(1.35rem, 2.2vw, 1.7rem);
+  font-size: clamp(1.22rem, 2vw, 1.52rem);
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.18;
   color: #fffaf0;
 }
 
 .envelope-hero-sub {
-  margin: 0 0 1.25rem;
-  font-size: 0.9rem;
+  margin: 0 0 0.8rem;
+  font-size: 0.86rem;
   color: rgba(255, 246, 223, 0.9);
 }
 
 .envelope-seal-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
+  gap: 0.6rem;
+  margin-bottom: 0.65rem;
 }
 
 .btn-gold-seal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: 48px;
-  padding: 0.7rem 1.45rem;
+  gap: 0.45rem;
+  min-block-size: 46px;
+  max-inline-size: 100%;
+  padding: 0.6rem 1.25rem;
   border-radius: 999px;
   border: 1.5px solid #f7dc9b;
   background: linear-gradient(180deg, #f6d583 0%, #dfb04a 100%);
   color: #2c1404;
   font: inherit;
-  font-size: 0.98rem;
+  font-size: 0.94rem;
   font-weight: 750;
+  text-align: center;
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(44, 20, 4, 0.28);
   transition: background-color 140ms ease, filter 140ms ease;
@@ -1351,11 +1385,12 @@ textarea {
 .proof-pill-step {
   font-weight: 650;
   color: var(--ink);
-  white-space: nowrap;
+  white-space: normal;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   flex-wrap: wrap;
+  min-inline-size: 0;
 }
 
 .proof-pill-tag {
@@ -1506,8 +1541,8 @@ textarea {
 .envelope-theme-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.85rem;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
 }
 
 .theme-chip {
@@ -1595,8 +1630,8 @@ textarea {
 .hero-asset-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.8rem;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
 }
 
 .hero-asset-chip {
@@ -2050,7 +2085,7 @@ textarea {
   .two-col,
   .exit-trio,
   .split-card-dock {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .stat-strip,
@@ -2069,7 +2104,15 @@ textarea {
   .sample-result-chips,
   .dist-grid,
   .split-card-preview-wrap {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inline-input-row {
+    flex-wrap: wrap;
+  }
+
+  .inline-input-row > input {
+    flex: 1 1 200px;
   }
 
   .header-inner {
@@ -2108,15 +2151,15 @@ textarea {
   }
 
   .main-shell {
-    padding: 1rem 0.85rem 2.75rem;
+    padding: 0.9rem 0.75rem 2.5rem;
   }
 
   .sheet {
-    padding: 1rem;
+    padding: 0.9rem;
   }
 
   .envelope-hero-card {
-    padding: 1.25rem 1.05rem;
+    padding: 1.1rem 0.95rem;
   }
 
   .envelope-seal-row {
@@ -2128,17 +2171,18 @@ textarea {
   .envelope-seal-row .hero-secondary-btn,
   .hero-cta-mobile-full {
     width: 100%;
-    min-block-size: 50px;
+    min-block-size: 48px;
   }
 
   .sample-share-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .split-qr-box {
     flex-direction: row;
+    flex-wrap: wrap;
     justify-content: center;
-    gap: 0.75rem;
+    gap: 0.65rem;
   }
 }
 

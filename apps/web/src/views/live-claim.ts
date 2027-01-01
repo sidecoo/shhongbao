@@ -7,10 +7,13 @@ import {
   formatUnits,
   inspectPayAddress,
   recommendClaimDelaySeconds,
-  verifySelectiveDisclosureReceipt,
+  verifySelectiveDisclosureReceiptOffline,
+  verifySelectiveDisclosureReceiptOnChain,
   type AnonymityStatsSnapshot,
   type SelectiveReceiptVerification,
 } from "@anomapay/core";
+import { JUDGE_LIVE_PACKET } from "../data/judge-packet.js";
+import { MAINNET_NOTE_OPENINGS, buildDemoOpeningPayload } from "./track-challenge.js";
 import { t, type Locale } from "../i18n/index.js";
 import {
   DEFAULT_LIVE_WORKER_URL,
@@ -67,6 +70,7 @@ export interface LiveClaimState {
   regiftRecoveryNote: string | null;
   lastRegift: LiveRegiftResult | null;
   receiptVerifyInput: string;
+  receiptVerifyBusy: boolean;
   receiptVerifyResult: SelectiveReceiptVerification | null;
   recoveryJsonInput: string;
   reclaimBackupPassphrase: string;
@@ -110,6 +114,7 @@ export function createInitialLiveClaimState(): LiveClaimState {
     regiftRecoveryNote: null,
     lastRegift: null,
     receiptVerifyInput: "",
+    receiptVerifyBusy: false,
     receiptVerifyResult: null,
     recoveryJsonInput: "",
     reclaimBackupPassphrase: "",
@@ -356,7 +361,7 @@ export function renderLiveClaimView(
             <h2 id="live-load-heading">${esc(t(locale, "liveClaimInputLabel"))}</h2>
             <form id="live-load-form" class="form-grid" novalidate>
               <div class="field">
-                <div style="display:flex;gap:0.5rem;align-items:center;">
+                <div class="inline-input-row">
                   <input id="live-claim-link" type="${state.revealLinkInput ? "text" : "password"}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="mono" value="${esc(state.linkInput)}" placeholder="https://shhongbao.sidecoo.com/#/c#v2.…" />
                   <button type="button" id="live-toggle-link-in" class="btn btn-sm" aria-pressed="${state.revealLinkInput}">${state.revealLinkInput ? "Hide" : "Show"}</button>
                 </div>
@@ -369,9 +374,17 @@ export function renderLiveClaimView(
             ${
               state.pendingPassphraseFragment
                 ? `<form id="live-unlock-form" class="form-grid" style="margin-top:1rem;padding-top:1rem;border-top:1px solid var(--rule);">
+                    ${
+                      state.pendingPassphraseFragment === JUDGE_LIVE_PACKET.liveFragment
+                        ? `<div class="notice notice-ok" role="status">
+                             <strong>Live BSC Mainnet Judge Packet Loaded (${JUDGE_LIVE_PACKET.shareCount} × ${esc(JUDGE_LIVE_PACKET.perShareDisplay)} · Year of the Goat)</strong><br />
+                             Enter the Judge Passphrase from submission judge notes to decrypt this <code>#v2e.</code> packet locally in your browser and claim 1 real BSC Mainnet USDT share ($0.00 fee · 0 BNB gas).
+                           </div>`
+                        : ""
+                    }
                     <div class="field">
                       <label for="live-unlock-pw">${esc(t(locale, "liveClaimUnlockLabel"))}</label>
-                      <div style="display:flex;gap:0.5rem;align-items:center;">
+                      <div class="inline-input-row">
                         <input id="live-unlock-pw" type="${state.revealPassphrase ? "text" : "password"}" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.passphraseInput)}" required />
                         <button type="button" id="live-toggle-unlock-pw" class="btn btn-sm" aria-pressed="${state.revealPassphrase}">${state.revealPassphrase ? "Hide" : "Show"}</button>
                       </div>
@@ -528,19 +541,44 @@ export function renderLiveClaimView(
         : ""
     }
 
-    <details class="tech-drawer" style="margin-bottom:1.25rem;padding:0.9rem 1.15rem;" ${state.receiptVerifyResult ? "open" : ""}>
+    <details class="tech-drawer" style="margin-bottom:1.25rem;padding:0.9rem 1.15rem;" ${state.receiptVerifyResult || state.receiptVerifyBusy ? "open" : ""}>
       <summary>${esc(t(locale, "liveClaimVerifyReceiptSummary"))}</summary>
       <div class="tech-drawer-body">
+        <p class="field-hint" style="margin:0 0 0.55rem;">
+          Receipt v2 binds the claimed token &amp; exact wei amount directly to a BSC Mainnet <code>ActionExecuted</code> ARM note commitment + nullifier. Local SHA-256 format checks alone NEVER prove on-chain authenticity.
+        </p>
+        <div class="btn-row" style="margin-bottom:0.55rem;">
+          ${MAINNET_NOTE_OPENINGS.slice(1).map(
+            o => `<button type="button" class="btn btn-sm load-receipt-preset-btn" data-rid="${esc(o.id)}">Load ${esc(o.label.replace(/^Flow [^:]+:\s*/, ""))}</button>`,
+          ).join("")}
+          <button type="button" id="load-receipt-tamper-1wei-btn" class="btn btn-sm">Load +1 wei Tamper</button>
+          <button type="button" id="load-receipt-forged-1m-btn" class="btn btn-sm">Load Forged 1,000,000 USDT</button>
+        </div>
         <form id="verify-receipt-form" class="form-grid" style="gap:0.6rem;" novalidate>
-          <textarea id="verify-receipt-json" rows="4" class="mono" placeholder='{"v":1,"kind":"shhongbao-selective-receipt",…}'>${esc(state.receiptVerifyInput)}</textarea>
+          <textarea id="verify-receipt-json" rows="4" class="mono" placeholder='{"v":2,"kind":"shhongbao-selective-receipt",…}'>${esc(state.receiptVerifyInput)}</textarea>
           <div class="btn-row">
-            <button type="submit" class="btn btn-primary btn-sm">Verify Receipt Integrity Offline</button>
+            <button type="submit" class="btn btn-primary btn-sm" ${state.receiptVerifyBusy ? "disabled" : ""}>
+              ${state.receiptVerifyBusy ? "Verifying against BSC Mainnet RPC…" : "Verify Cryptographically Against BSC Mainnet"}
+            </button>
+            <button type="button" id="verify-receipt-offline-btn" class="btn btn-sm" ${state.receiptVerifyBusy ? "disabled" : ""}>Offline Format Check Only</button>
           </div>
         </form>
         ${
           state.receiptVerifyResult
-            ? `<div class="notice ${state.receiptVerifyResult.valid ? "notice-ok" : "notice-err"}" style="margin-top:0.65rem;font-size:0.83rem;">
-                <strong>${state.receiptVerifyResult.valid ? "✓ Receipt Authentic & Unmodified" : "✕ Receipt Verification Failed (Tampered or Invalid)"}</strong>
+            ? `<div class="notice ${
+                state.receiptVerifyResult.authenticOnChain
+                  ? "notice-ok"
+                  : state.receiptVerifyResult.verificationLevel === "offline-format-only"
+                    ? "notice-caution"
+                    : "notice-err"
+              }" style="margin-top:0.65rem;font-size:0.83rem;">
+                <strong>${
+                  state.receiptVerifyResult.authenticOnChain
+                    ? `✓ Cryptographically Verified on BSC Mainnet (Block #${state.receiptVerifyResult.blockNumber ?? "?"})`
+                    : state.receiptVerifyResult.verificationLevel === "offline-format-only"
+                      ? "⚠ Offline Format & Math Check Passed — NOT Verified Against BSC Mainnet (Click Verify Against BSC Mainnet)"
+                      : "✕ Cryptographic Verification Failed (Forged, Tampered, or Unbacked)"
+                }</strong>
                 <ul style="margin:0.35rem 0 0;padding-left:1.15rem;">
                   ${state.receiptVerifyResult.checks.map(c => `<li>${c.pass ? "✓" : "✕"} <strong>${esc(c.name)}:</strong> ${esc(c.detail)}</li>`).join("")}
                 </ul>
@@ -594,7 +632,7 @@ export function renderLiveClaimView(
               }
               <div class="field">
                 <label for="galileo-seed-in">Or Paste 64-Hex Identity Seed (scrubbed immediately on submit)</label>
-                <div style="display:flex;gap:0.45rem;align-items:center;">
+                <div class="inline-input-row">
                   <input id="galileo-seed-in" type="${state.revealGalileoSeed ? "text" : "password"}" class="mono" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.galileoSeedInput)}" placeholder="${state.galileoSelectedSavedIdx !== null ? "Saved Pocket selected in memory" : "64-hex seed from pocket backup"}" />
                   <button type="button" id="toggle-galileo-seed" class="btn btn-sm" aria-pressed="${state.revealGalileoSeed}">${state.revealGalileoSeed ? "Hide" : "Show"}</button>
                 </div>
@@ -971,19 +1009,72 @@ export function renderLiveClaimView(
     });
   });
 
-  // Selective-Disclosure Receipt Export & Offline Verifier
+  // Selective-Disclosure Receipt v2 Export, On-Chain Cryptographic Verifier & Tamper Demos
   document.getElementById("download-selective-receipt-btn")?.addEventListener("click", () => {
     if (!state.lastClaim?.selectiveReceiptJson) return;
-    triggerDownload(`shhongbao-receipt-${Date.now()}.json`, state.lastClaim.selectiveReceiptJson);
-    announce("Downloaded tamper-evident selective-disclosure proof receipt.");
+    triggerDownload(`shhongbao-receipt-v2-${Date.now()}.json`, state.lastClaim.selectiveReceiptJson);
+    announce("Downloaded cryptographic v2 selective-disclosure proof receipt.");
   });
   document.getElementById("verify-receipt-json")?.addEventListener("input", e => {
     state.receiptVerifyInput = (e.target as HTMLTextAreaElement).value;
   });
+  const runReceiptOnChainVerify = async () => {
+    if (state.receiptVerifyBusy) return;
+    state.receiptVerifyBusy = true;
+    state.receiptVerifyResult = null;
+    onRerender();
+    try {
+      state.receiptVerifyResult = await verifySelectiveDisclosureReceiptOnChain(state.receiptVerifyInput);
+      announce(
+        state.receiptVerifyResult.authenticOnChain
+          ? "Selective-disclosure receipt cryptographically verified on BSC Mainnet."
+          : "Selective-disclosure receipt failed BSC Mainnet verification.",
+      );
+    } catch (err) {
+      state.receiptVerifyResult = {
+        valid: false,
+        authenticOnChain: false,
+        verificationLevel: "failed",
+        checks: [{ name: "onChainRpcFetch", pass: false, detail: err instanceof Error ? err.message : String(err) }],
+      };
+    } finally {
+      state.receiptVerifyBusy = false;
+      onRerender();
+    }
+  };
   document.getElementById("verify-receipt-form")?.addEventListener("submit", e => {
     e.preventDefault();
-    state.receiptVerifyResult = verifySelectiveDisclosureReceipt(state.receiptVerifyInput);
+    void runReceiptOnChainVerify();
+  });
+  document.getElementById("verify-receipt-offline-btn")?.addEventListener("click", () => {
+    state.receiptVerifyResult = verifySelectiveDisclosureReceiptOffline(state.receiptVerifyInput);
     onRerender();
+  });
+  container.querySelectorAll<HTMLButtonElement>(".load-receipt-preset-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const entry = MAINNET_NOTE_OPENINGS.find(o => o.id === btn.dataset.rid);
+      if (entry) {
+        state.receiptVerifyInput = JSON.stringify(entry.receipt, null, 2);
+        state.receiptVerifyResult = null;
+        onRerender();
+      }
+    });
+  });
+  document.getElementById("load-receipt-tamper-1wei-btn")?.addEventListener("click", () => {
+    const entry = MAINNET_NOTE_OPENINGS[1] ?? MAINNET_NOTE_OPENINGS[0];
+    if (entry) {
+      state.receiptVerifyInput = JSON.stringify(JSON.parse(buildDemoOpeningPayload(entry, "plus-1-wei")), null, 2);
+      state.receiptVerifyResult = null;
+      onRerender();
+    }
+  });
+  document.getElementById("load-receipt-forged-1m-btn")?.addEventListener("click", () => {
+    const entry = MAINNET_NOTE_OPENINGS[1] ?? MAINNET_NOTE_OPENINGS[0];
+    if (entry) {
+      state.receiptVerifyInput = JSON.stringify(JSON.parse(buildDemoOpeningPayload(entry, "forged-1m")), null, 2);
+      state.receiptVerifyResult = null;
+      onRerender();
+    }
   });
 
   container.querySelectorAll<HTMLButtonElement>(".use-saved-id-btn").forEach(btn => {

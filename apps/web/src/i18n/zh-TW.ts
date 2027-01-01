@@ -50,7 +50,7 @@ export const zhTW: Messages = {
   heroSampleGreetingTeam: "辛苦了！感謝本次專案交付 — 團隊賞金",
   heroSampleSub: "即時預覽 {amount} {symbol}（{category}）· 免 BNB Gas · $0.00 池內領取。",
   heroOpenBtn: "拆紅包體驗",
-  heroJudgeOpenBtn: "立即領取真實主網 USDT（免 Gas）",
+  heroJudgeOpenBtn: "領取真實主網 USDT（輸入評審口令）",
   heroHaveLinkBtn: "已有 #v2. / #v2p. 紅包連結？立即拆封 →",
   heroSampleFoot: "互動體驗不彈錢包、不花真實資金；右側即為 15 筆跨 USDT、XAN 與 XAUM 黃金的可查證 BSC 主網隱私結算。",
   heroWasmWarming: "背景靜默載入 AnomaPay 加密核心中…",
@@ -146,7 +146,7 @@ export const zhTW: Messages = {
   trackPresetXan: "20 XAN 領取 (0x9c140db1…)",
   trackPresetXaum: "XAUM 黃金領取 (0x65a1a233…)",
   trackPresetWrap: "Permit2 入池 (0x6d7ffe56…)",
-  trackPresetPublic: "公開紅包對照組 #1 (0xd4134049…)",
+  trackPresetPublic: "公開領取對照 #1 (0xb017795a…)",
 
   // Live Send Desk
   liveEyebrow: "BSC 主網實鏈 · 35 種官方 AnomaPay 資產 · 零後端連結",
@@ -233,7 +233,7 @@ export const zhTW: Messages = {
   liveClaimExitUnwrap: "3. 需要報帳證明或存備份？匯出防竄改收據",
   liveClaimRegiftBtn: "直接再發一包私密紅包（$0.00 費）",
   liveClaimDownloadReceiptBtn: "下載選擇性揭露證明收據（防竄改）",
-  liveClaimVerifyReceiptSummary: "離線驗證選擇性揭露收據（防竄改檢查）",
+  liveClaimVerifyReceiptSummary: "驗證選擇性揭露收據（v2 BSC 主網密碼學驗票）",
   liveClaimAdvancedSharesSummary: "進階檢視：各份明細、Nullifier 與自訂收款方式",
   liveGalileoSummary: "進階選用：透過 Galileo v2 掃描歷史隱私餘額（PR #90）",
   liveInboxTitle: "雙模收件匣隱私對比（預設零外洩持久 Worker 快照 vs. Opt-in Galileo v2 · PR #90）",

@@ -1,12 +1,17 @@
 import {
+  ACTION_EXECUTED_TOPIC,
   BSC_OFFICIAL_ASSETS,
   ERC20_TRANSFER_TOPIC,
   LIVE_BSC_PINS,
+  decodeActionExecutedLogData,
   findBscAssetByAddress,
   formatUnits,
 } from "@anomapay/core";
 
-const ACTION_EXECUTED_TOPIC = "0x4ce7c1102060be4f28b229199140fdd5112d4214fe9541bc9b23541e4592cc32";
+/** Public BSC baseline contract (AgcRedPackets) measured in THREAT-MODEL.md §4. */
+export const AGC_REDPACKETS_CONTRACT = "0x23cede0f38e39924b215092710d95a6e1c9e7dfe";
+const AGC_PACKET_CREATED_TOPIC = "0xd0cfb6ff45a37325b1c71d80e3659367b2c18b5231124e831cbf61c47b536f7e";
+const AGC_PACKET_CLAIMED_TOPIC = "0x4844c31a216dcc10f3d1ced6094a1fb621b0fa96ad1efa81db68d8b809b78a87";
 
 export type TxPrivacyVerdict = "shielded-anomapay" | "anomapay-edge" | "public-transfer";
 
@@ -24,22 +29,13 @@ export interface TxPrivacyInspection {
   exposedRecipientCount: number;
   forwarderDirection: "none" | "wrap-in" | "unwrap-out" | "both";
   tokenSummary: string | null;
-}
-
-function decodeActionCounts(dataHex: string): { nullifiers: number; commitments: number } {
-  const clean = dataHex.replace(/^0x/i, "");
-  if (clean.length < 64 * 5 || !/^[0-9a-fA-F]+$/.test(clean)) return { nullifiers: 0, commitments: 0 };
-  const word = (byteOffset: number): number => {
-    const start = byteOffset * 2;
-    if (start + 64 > clean.length) return 0;
-    const v = Number(BigInt(`0x${clean.slice(start, start + 64)}`));
-    return Number.isSafeInteger(v) ? v : 0;
+  /** Decoded public red-packet event context when inspecting a public AgcRedPackets tx. */
+  publicRedPacketContext?: {
+    kind: "claim" | "create";
+    packetId: number;
+    claimerOrCreator: string;
+    totalSharesOrRemaining: number;
   };
-  const nfOff = word(32);
-  const cmOff = word(96);
-  const nfs = nfOff >= 160 && nfOff % 32 === 0 ? Math.min(256, word(nfOff)) : 0;
-  const cms = cmOff >= 160 && cmOff % 32 === 0 ? Math.min(256, word(cmOff)) : 0;
-  return { nullifiers: nfs, commitments: cms };
 }
 
 interface RpcReceiptLog {
@@ -51,8 +47,17 @@ interface RpcReceiptLog {
 interface RpcReceipt {
   status?: string;
   blockNumber?: string;
+  from?: string;
   to?: string;
   logs?: RpcReceiptLog[];
+}
+
+function readWordUint(dataHex: string, wordIndex: number): number | null {
+  const clean = dataHex.replace(/^0x/i, "");
+  const start = wordIndex * 64;
+  if (start + 64 > clean.length || !/^[0-9a-fA-F]+$/.test(clean.slice(start, start + 64))) return null;
+  const v = Number(BigInt(`0x${clean.slice(start, start + 64)}`));
+  return Number.isSafeInteger(v) ? v : null;
 }
 
 /**
@@ -60,6 +65,8 @@ interface RpcReceipt {
  * - `shielded-anomapay`: ProtocolAdapter ActionExecuted with ZERO public ERC-20 transfers -> 0 recipient addresses exposed.
  * - `anomapay-edge`: ProtocolAdapter + Forwarder Wrap (public entry) or Unwrap (public exit).
  * - `public-transfer`: Standard public BSC tx / public red packet exposing addresses and amounts in plaintext logs.
+ *   Properly distinguishes public red-packet creation (funds deposited to contract, 0 claimers yet) from
+ *   public red-packet claims (claimer EOA + exact payout amount exposed on-chain).
  */
 export function classifyBscReceiptPrivacy(txHash: string, receipt: RpcReceipt): TxPrivacyInspection {
   const blockNumber = receipt.blockNumber ? Number(BigInt(receipt.blockNumber)) : 0;
@@ -75,15 +82,31 @@ export function classifyBscReceiptPrivacy(txHash: string, receipt: RpcReceipt): 
   let unwrapEvents = 0;
   const exposedRecipients = new Set<string>();
   const tokenNotes: string[] = [];
+  let publicRedPacketContext: TxPrivacyInspection["publicRedPacketContext"];
 
   for (const log of receipt.logs ?? []) {
     const addr = (log.address ?? "").toLowerCase();
     const t0 = (log.topics?.[0] ?? "").toLowerCase();
     if (addr === pa && t0 === ACTION_EXECUTED_TOPIC && typeof log.data === "string") {
       actionExecutedCount++;
-      const c = decodeActionCounts(log.data);
-      nullifierCount += c.nullifiers;
-      commitmentCount += c.commitments;
+      const decoded = decodeActionExecutedLogData(log.data);
+      if (decoded) {
+        nullifierCount += decoded.nullifiers.length;
+        commitmentCount += decoded.commitments.length;
+      }
+    }
+    if (addr === AGC_REDPACKETS_CONTRACT && t0 === AGC_PACKET_CLAIMED_TOPIC && Array.isArray(log.topics) && log.topics.length >= 3) {
+      const packetId = Number(BigInt(log.topics[1] ?? "0x0"));
+      const claimer = `0x${(log.topics[2] ?? "").slice(-40).toLowerCase()}`;
+      const remaining = typeof log.data === "string" ? (readWordUint(log.data, 1) ?? 0) : 0;
+      publicRedPacketContext = { kind: "claim", packetId, claimerOrCreator: claimer, totalSharesOrRemaining: remaining };
+      exposedRecipients.add(claimer);
+    }
+    if (addr === AGC_REDPACKETS_CONTRACT && t0 === AGC_PACKET_CREATED_TOPIC && Array.isArray(log.topics) && log.topics.length >= 3) {
+      const packetId = Number(BigInt(log.topics[1] ?? "0x0"));
+      const creator = `0x${(log.topics[2] ?? "").slice(-40).toLowerCase()}`;
+      const totalShares = typeof log.data === "string" ? (readWordUint(log.data, 1) ?? 0) : 0;
+      publicRedPacketContext = { kind: "create", packetId, claimerOrCreator: creator, totalSharesOrRemaining: totalShares };
     }
     if (t0 === ERC20_TRANSFER_TOPIC && Array.isArray(log.topics) && log.topics.length >= 3) {
       publicErc20TransferCount++;
@@ -94,13 +117,16 @@ export function classifyBscReceiptPrivacy(txHash: string, receipt: RpcReceipt): 
       } else if (from === fwd) {
         unwrapEvents++;
         exposedRecipients.add(to);
-      } else {
+      } else if (to !== AGC_REDPACKETS_CONTRACT) {
+        // Do not miscount funding transfer to the AgcRedPackets escrow contract as a human recipient
         exposedRecipients.add(to);
       }
       if (typeof log.data === "string" && /^0x[0-9a-fA-F]{64}$/.test(log.data)) {
         const asset = findBscAssetByAddress(addr, BSC_OFFICIAL_ASSETS);
         if (asset && tokenNotes.length < 3) {
           tokenNotes.push(`${formatUnits(BigInt(log.data), asset.decimals)} ${asset.symbol}`);
+        } else if (addr === "0x63dea5acdbe1f27c968907d08610a5f0a0284ba6" && tokenNotes.length < 3) {
+          tokenNotes.push(`${formatUnits(BigInt(log.data), 18, { minFractionDigits: 2, maxFractionDigits: 2 })} AGC`);
         }
       }
     }
@@ -157,6 +183,46 @@ export function classifyBscReceiptPrivacy(txHash: string, receipt: RpcReceipt): 
       exposedRecipientCount: exposedRecipients.size,
       forwarderDirection,
       tokenSummary: tokenNotes.length > 0 ? tokenNotes.join(", ") : null,
+    };
+  }
+
+  if (publicRedPacketContext?.kind === "claim") {
+    const shortClaimer = `${publicRedPacketContext.claimerOrCreator.slice(0, 10)}…${publicRedPacketContext.claimerOrCreator.slice(-6)}`;
+    return {
+      txHash: txHash.toLowerCase(),
+      blockNumber,
+      status,
+      verdict: "public-transfer",
+      headline: `Public Red Packet Claim (AgcRedPackets #${publicRedPacketContext.packetId} · 1/1 Claimer Exposed)`,
+      summary: `Public claim transaction by ${shortClaimer} (paid own BNB gas) exposing recipient address, exact share payout${tokenNotes[0] ? ` (${tokenNotes[0]})` : ""}, and packet #${publicRedPacketContext.packetId} linkage (${publicRedPacketContext.totalSharesOrRemaining} public shares remaining) — compare 1/1 (100%) exposed here vs. 0/1 (0%) on Shhongbao's shielded claim.`,
+      actionExecutedCount: 0,
+      nullifierCount: 0,
+      commitmentCount: 0,
+      publicErc20TransferCount,
+      exposedRecipientCount: exposedRecipients.size,
+      forwarderDirection: "none",
+      tokenSummary: tokenNotes.length > 0 ? tokenNotes.join(", ") : null,
+      publicRedPacketContext,
+    };
+  }
+
+  if (publicRedPacketContext?.kind === "create") {
+    const shortCreator = `${publicRedPacketContext.claimerOrCreator.slice(0, 10)}…${publicRedPacketContext.claimerOrCreator.slice(-6)}`;
+    return {
+      txHash: txHash.toLowerCase(),
+      blockNumber,
+      status,
+      verdict: "public-transfer",
+      headline: `Public Red Packet Creation (AgcRedPackets #${publicRedPacketContext.packetId} · ${publicRedPacketContext.totalSharesOrRemaining.toLocaleString()} Plaintext Shares)`,
+      summary: `Creation deposit by ${shortCreator} to escrow contract ${AGC_REDPACKETS_CONTRACT.slice(0, 10)}… (0 claimers in this funding tx itself; exact share count ${publicRedPacketContext.totalSharesOrRemaining.toLocaleString()} and total amount are public on-chain, and each subsequent claim tx publicly exposes its claimer EOA).`,
+      actionExecutedCount: 0,
+      nullifierCount: 0,
+      commitmentCount: 0,
+      publicErc20TransferCount,
+      exposedRecipientCount: 0,
+      forwarderDirection: "none",
+      tokenSummary: tokenNotes.length > 0 ? tokenNotes.join(", ") : null,
+      publicRedPacketContext,
     };
   }
 

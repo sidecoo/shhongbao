@@ -1,6 +1,7 @@
 import {
   ANONYMITY_SET_SNAPSHOT,
   BSC_OFFICIAL_ASSETS,
+  CURRENT_PROJECT_USDT_TX_COUNT,
   HISTORICAL_BSC_FORWARDER_SNAPSHOT,
   LIVE_BSC_PINS,
   LIVE_MAX_SHARES,
@@ -51,6 +52,7 @@ import {
   fetchLiveBscAssets,
   fetchVerifiedLiveConfig,
   fetchWorkerAnonymityStats,
+  fetchWorkerNullifiers,
   formatLiveError,
   inspectLivePacket,
   reconstructResultFromLock,
@@ -293,7 +295,7 @@ export function renderLiveSendView(
         <h2 id="page-heading" tabindex="-1" style="margin:0;font-size:1.55rem;">${esc(t(locale, "liveHeading"))}</h2>
         <p class="page-lead">${esc(t(locale, "liveLead"))}</p>
       </div>
-      <div class="stat-card" style="min-width: 245px;">
+      <div class="stat-card" style="min-inline-size: min(245px, 100%);">
         <div class="stat-label">${esc(t(locale, "liveWalletTitle"))}</div>
         ${
           state.connectedAddress
@@ -512,7 +514,7 @@ export function renderLiveSendView(
 
           <div class="field">
             <label for="live-passphrase">${esc(t(locale, "livePassphraseLabel"))}</label>
-            <div style="display:flex;gap:0.5rem;align-items:center;">
+            <div class="inline-input-row">
               <input id="live-passphrase" name="passphrase" type="${state.revealPassphrase ? "text" : "password"}" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(state.passphrase)}" placeholder="Leave blank for direct bearer #v2. link" />
               <button type="button" id="toggle-live-pw" class="btn btn-sm" aria-pressed="${state.revealPassphrase}">${state.revealPassphrase ? "Hide" : "Show"}</button>
             </div>
@@ -599,7 +601,7 @@ export function renderLiveSendView(
                     })
                     .join("")}
                 </div>`
-              : `<p class="field-hint" style="margin:0.45rem 0;">Live durable cursor is offline right now (fail-closed — zero fabricated counts). Verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents} transfers, ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct.toFixed(1)}% unique exits; includes 4 from this project) shows 1.00 USDT is the most common public bucket.</p>`
+              : `<p class="field-hint" style="margin:0.45rem 0;">Live durable cursor is offline right now (fail-closed — zero fabricated counts). Verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_SNAPSHOT.totalEvents} transfers, ${HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct.toFixed(1)}% unique exits; includes ${CURRENT_PROJECT_USDT_TX_COUNT} cumulative transfers from this project) shows 1.00 USDT is the most common public bucket.</p>`
           }
           ${
             isLiveRadarHealthy && isStable && state.anonymityStats.mostCrowdedBucket && state.anonymityStats.mostCrowdedK > 0
@@ -619,7 +621,7 @@ export function renderLiveSendView(
           <p class="field-hint" style="margin:0.45rem 0 0;">
             ${
               state.anonymityStats.historicalBaselineToBlock
-                ? `Counts represent same-denomination public Forwarder transfers (NOT unique people; includes ${state.anonymityStats.includesProjectTxCount ?? 4} transfers from this project). Continuous scan #${state.anonymityStats.fromBlock}..#${state.anonymityStats.toBlock} (lag ${state.anonymityStats.gapBlocks ?? 0} blocks, ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% unique exits).`
+                ? `Counts represent same-denomination public Forwarder transfers (NOT unique people; includes ${state.anonymityStats.includesProjectTxCount ?? CURRENT_PROJECT_USDT_TX_COUNT} transfers from this project). Continuous scan #${state.anonymityStats.fromBlock}..#${state.anonymityStats.toBlock} (lag ${state.anonymityStats.gapBlocks ?? 0} blocks, ${state.anonymityStats.uniqueUnwrapK1Pct ?? HISTORICAL_BSC_FORWARDER_SNAPSHOT.uniqueUnwrapK1Pct}% unique exits).`
                 : `Address-free Forwarder transfer histogram · 0 user addresses.`
             }
           </p>
@@ -756,25 +758,37 @@ export function renderLiveSendView(
   });
   bindTrackChallengeEvents(container, state.trackChallenge, onRerender);
 
-  // Dynamically check whether a live non-passphrase judge packet has already been fully claimed (P1-3)
-  if (
-    opts.wasmReady !== false &&
-    !state.sampleHero.judgeStatusChecked &&
-    hasLiveJudgePacket(JUDGE_LIVE_PACKET) &&
-    !JUDGE_LIVE_PACKET.passphraseProtected &&
-    typeof fetch === "function"
-  ) {
-    state.sampleHero.judgeStatusChecked = true;
-    void inspectLivePacket(JUDGE_LIVE_PACKET.liveFragment, { workerUrl: workerUrl || DEFAULT_LIVE_WORKER_URL })
-      .then(inspected => {
-        if (inspected.nullifierSource === "worker" && inspected.shares.every(s => s.claimed)) {
-          state.sampleHero.judgeAllClaimed = true;
+  // Dynamically check whether the live judge packet (including passphrase-protected #v2p./#v2e.) has been claimed (P1-4)
+  if (!state.sampleHero.judgeStatusChecked && hasLiveJudgePacket(JUDGE_LIVE_PACKET) && typeof fetch === "function") {
+    const publicNfs = JUDGE_LIVE_PACKET.publicShareNullifiers;
+    if (publicNfs.length > 0) {
+      state.sampleHero.judgeStatusChecked = true;
+      void fetchWorkerNullifiers(workerUrl || DEFAULT_LIVE_WORKER_URL)
+        .then(snap => {
+          if (!snap.ok) return;
+          const remaining = publicNfs.filter(nf => !snap.set.has(nf.toLowerCase())).length;
+          state.sampleHero.judgeRemainingShares = remaining;
+          state.sampleHero.judgeAllClaimed = remaining === 0;
           onRerender();
-        }
-      })
-      .catch(() => {
-        // leave judge button intact if check fails
-      });
+        })
+        .catch(() => {
+          // leave judge button intact if Worker check fails
+        });
+    } else if (opts.wasmReady !== false && !JUDGE_LIVE_PACKET.passphraseProtected) {
+      state.sampleHero.judgeStatusChecked = true;
+      void inspectLivePacket(JUDGE_LIVE_PACKET.liveFragment, { workerUrl: workerUrl || DEFAULT_LIVE_WORKER_URL })
+        .then(inspected => {
+          if (inspected.nullifierSource === "worker") {
+            const remaining = inspected.shares.filter(s => !s.claimed).length;
+            state.sampleHero.judgeRemainingShares = remaining;
+            state.sampleHero.judgeAllClaimed = remaining === 0;
+            onRerender();
+          }
+        })
+        .catch(() => {
+          // leave judge button intact if check fails
+        });
+    }
   }
 
   // Dynamically load live 35-asset BSC list from /configuration/all once in background

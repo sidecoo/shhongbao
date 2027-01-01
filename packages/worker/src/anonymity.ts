@@ -32,9 +32,13 @@ const STANDARD_BUCKETS: readonly { bucket: string; wei: bigint }[] = [
 /**
  * Verified address-free historical BSC Mainnet AnomaPay Forwarder USDT/USDC baseline
  * verified directly against BSC Mainnet RPC across BSC blocks 134,526,724 -> 142,464,710
- * (274 real wraps/unwraps; includes 4 from this project; 0 user addresses).
+ * (274 real wraps/unwraps; includes 4 from this project in the historical baseline, plus
+ * 2 Wave C2 USDT wraps at blocks 142,532,916 & 142,533,328 = 6 cumulative; 0 user addresses).
  * Accumulated continuously from `toBlock + 1` in durable storage with per-chunk cursor persistence.
  */
+export const WAVE_C2_USDT_WRAP_BLOCKS = Object.freeze([142_532_916, 142_533_328] as const);
+export const CURRENT_PROJECT_USDT_TX_COUNT = 6;
+
 export const HISTORICAL_BSC_FORWARDER_BASELINE = Object.freeze({
   fromBlock: 134_526_724,
   toBlock: 142_464_710,
@@ -52,6 +56,14 @@ export const HISTORICAL_BSC_FORWARDER_BASELINE = Object.freeze({
     "20.00": { wrapCount: 0, unwrapCount: 0 },
   } as Record<string, { wrapCount: number; unwrapCount: number }>),
 });
+
+export function projectTxCountThroughBlock(toBlock: number): number {
+  let count = HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount;
+  for (const b of WAVE_C2_USDT_WRAP_BLOCKS) {
+    if (toBlock >= b) count++;
+  }
+  return count;
+}
 
 interface PersistentAnonymityCursor {
   v: 2;
@@ -157,7 +169,7 @@ export function buildFallbackAnonymityStats(
     degraded: true,
     addressFree: true,
     metricLabel: SAME_DENOM_METRIC_LABEL,
-    includesProjectTxCount: HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount,
+    includesProjectTxCount: CURRENT_PROJECT_USDT_TX_COUNT,
     ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
     totalEvents: 0,
     totalWraps: 0,
@@ -178,6 +190,16 @@ export async function readCachedAnonymityStats(kv: KVStore): Promise<AnonymitySt
   try {
     const parsed = JSON.parse(raw) as AnonymityStatsSnapshot;
     if (parsed && parsed.v === 1 && parsed.addressFree === true && Array.isArray(parsed.buckets)) {
+      if (parsed.chainId === 56 && parsed.toBlock >= HISTORICAL_BSC_FORWARDER_BASELINE.toBlock) {
+        const expectedProjectCount = projectTxCountThroughBlock(parsed.toBlock);
+        if (parsed.includesProjectTxCount !== expectedProjectCount) {
+          return {
+            ...parsed,
+            includesProjectTxCount: expectedProjectCount,
+            note: parsed.note.replace(/includes \d+ from this project/, `includes ${expectedProjectCount} from this project`),
+          };
+        }
+      }
       return parsed;
     }
   } catch {
@@ -399,6 +421,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
       const crowded = pickCrowded(buckets);
       // Real measured lag from verified chainHead (NEVER hardcoded to 0!)
       const realGapBlocks = Math.max(0, chainHead - cursor.cursorToBlock);
+      const effectiveProjectTxCount = projectTxCountThroughBlock(cursor.cursorToBlock);
 
       return {
         v: 1,
@@ -412,7 +435,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
         degraded,
         addressFree: true,
         metricLabel: SAME_DENOM_METRIC_LABEL,
-        includesProjectTxCount: HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount,
+        includesProjectTxCount: effectiveProjectTxCount,
         chainHead,
         gapBlocks: realGapBlocks,
         ...(opts.storageBackend ? { storageBackend: opts.storageBackend } : {}),
@@ -429,7 +452,7 @@ export async function syncForwarderAnonymityStats(opts: SyncAnonymityStatsOption
         uniqueUnwrapK1Pct: HISTORICAL_BSC_FORWARDER_BASELINE.uniqueUnwrapK1Pct,
         note: degraded
           ? `Degraded Forwarder sync (${errorReason ?? "eth_getLogs failed"}; persisted cursor at #${cursor.cursorToBlock}, lag=${realGapBlocks} blocks behind #${chainHead}); zero user addresses.`
-          : `Same-Denomination Public Transfers (NOT unique people; includes ${HISTORICAL_BSC_FORWARDER_BASELINE.includesProjectTxCount} from this project). Continuous verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_BASELINE.fromBlock}..${HISTORICAL_BSC_FORWARDER_BASELINE.toBlock}, ${HISTORICAL_BSC_FORWARDER_BASELINE.totalWraps + HISTORICAL_BSC_FORWARDER_BASELINE.totalUnwraps} transfers) + live durable cursor (${liveDeltaFromBlock}..${cursor.cursorToBlock}, +${liveDeltaEvents}, lag=${realGapBlocks} blocks behind #${chainHead}); zero user addresses.`,
+          : `Same-Denomination Public Transfers (NOT unique people; includes ${effectiveProjectTxCount} from this project). Continuous verified BSC Forwarder history (${HISTORICAL_BSC_FORWARDER_BASELINE.fromBlock}..${HISTORICAL_BSC_FORWARDER_BASELINE.toBlock}, ${HISTORICAL_BSC_FORWARDER_BASELINE.totalWraps + HISTORICAL_BSC_FORWARDER_BASELINE.totalUnwraps} transfers) + live durable cursor (${liveDeltaFromBlock}..${cursor.cursorToBlock}, +${liveDeltaEvents}, lag=${realGapBlocks} blocks behind #${chainHead}); zero user addresses.`,
       };
     };
 

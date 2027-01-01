@@ -1,13 +1,21 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { base64 } from "@scure/base";
 import { TransferLogic, extractUserPublicKeys } from "@anomaorg/anoma-app-sdk";
 import {
+  ACTION_EXECUTED_TOPIC,
   BSC_OFFICIAL_ASSETS,
+  CURRENT_PROJECT_USDT_TX_COUNT,
   LIVE_BSC_PINS,
   buildSelectiveDisclosureReceipt,
+  classifyFragment,
+  computeNoteCommitmentHex,
   decodeCompactFragment,
   draftLiveWrap,
   encodeCompactFragment,
+  encodeEncryptedCompactFragment,
   findBscAssetBySymbol,
   formatUnits,
   initSdkNode,
@@ -20,8 +28,13 @@ import {
   shareKeyring,
   verifyLiveConfig,
   verifySelectiveDisclosureReceipt,
+  verifySelectiveDisclosureReceiptOffline,
+  verifySelectiveDisclosureReceiptOnChain,
+  type SelectiveDisclosureReceiptV2,
   type ShareResource,
 } from "../src/index.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 describe("v6: Official 35-asset BSC AnomaPay matrix & decimal isolation", () => {
   it("contains all 35 verified BSC feeEnabled assets across 4 consumer categories with strict 9 vs 18 decimal isolation", () => {
@@ -177,13 +190,260 @@ describe("v6: Tamper-evident Selective-Disclosure Proof Receipt", () => {
     const tampered = JSON.stringify({ ...receipt, netAmountFormatted: "100.00" });
     const bad = verifySelectiveDisclosureReceipt(tampered);
     expect(bad.valid).toBe(false);
-    expect(bad.checks.some(c => c.name === "tamperDigest" && !c.pass)).toBe(true);
+    expect(bad.authenticOnChain).toBe(false);
+    expect(bad.checks.some(c => c.name === "formatDigest" && !c.pass)).toBe(true);
+
+    // Offline check MUST NEVER report authenticOnChain=true!
+    expect(ok.authenticOnChain).toBe(false);
+    expect(ok.verificationLevel).toBe("offline-format-only");
 
     // Leaking a private seed field MUST fail zeroSecrets check
     const leaky = JSON.stringify({ ...receipt, seedHex: "11".repeat(32) });
     const badSecret = verifySelectiveDisclosureReceipt(leaky);
     expect(badSecret.valid).toBe(false);
     expect(badSecret.checks.some(c => c.name === "zeroSecrets" && !c.pass)).toBe(true);
+  });
+});
+
+describe("v7 P0-3 + Attack 2: Receipt v2 cryptographic note-opening verification & 1,000,000 USDT forgery rejection", () => {
+  beforeAll(async () => {
+    await initSdkNode();
+  });
+
+  function encodeActionExecutedHex(nullifiers: string[], commitments: string[]): string {
+    const padWord = (n: number | bigint) => BigInt(n).toString(16).padStart(64, "0");
+    const root = "aa".repeat(32);
+    const offNfs = 5 * 32;
+    const offConsumedLogic = offNfs + (1 + nullifiers.length) * 32;
+    const offCms = offConsumedLogic + 32;
+    const offCreatedLogic = offCms + (1 + commitments.length) * 32;
+    return `0x${[
+      root,
+      padWord(offNfs),
+      padWord(offConsumedLogic),
+      padWord(offCms),
+      padWord(offCreatedLogic),
+      padWord(nullifiers.length),
+      ...nullifiers.map(x => x.replace(/^0x/i, "").toLowerCase()),
+      padWord(0),
+      padWord(commitments.length),
+      ...commitments.map(x => x.replace(/^0x/i, "").toLowerCase()),
+      padWord(0),
+    ].join("")}`;
+  }
+
+  it("REJECTS forged 1,000,000 USDT receipt with real tx hash + fake nullifier + valid local SHA-256", async () => {
+    const realTxHash = "0xfd9af1c3e0d6e233e1ceedf9538fd214419cc5decfb6d702495a1440e5ca6fc6";
+    const realNullifier = "acfad68361804f933ee183762a3d8704769238950bfc4e191e177d222803c909";
+    const realCommitment = "12".repeat(32);
+
+    const forged1m = buildSelectiveDisclosureReceipt({
+      txHash: realTxHash,
+      mode: "shielded",
+      token: LIVE_BSC_PINS.tokens.USDT,
+      grossAmount: parseUnits("1000000.00", 18)!,
+      feeAmount: 0n,
+      netAmount: parseUnits("1000000.00", 18)!,
+      consumedNullifier: "ff".repeat(32),
+      recipientLabel: "Attacker Forged 1,000,000 USDT",
+      claimedAt: 1_800_000_000,
+    });
+
+    // 1. Offline check explicitly refuses to declare on-chain authenticity
+    const offline = verifySelectiveDisclosureReceiptOffline(JSON.stringify(forged1m));
+    expect(offline.authenticOnChain).toBe(false);
+    expect(offline.verificationLevel).toBe("offline-format-only");
+
+    // 2. On-chain check rejects immediately (no ARM createdNote opening)
+    const mockFetch: typeof fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: {
+            status: "0x1",
+            blockNumber: "0x87b9d00",
+            logs: [
+              {
+                address: LIVE_BSC_PINS.protocolAdapter,
+                topics: [ACTION_EXECUTED_TOPIC],
+                data: encodeActionExecutedHex([realNullifier], [realCommitment]),
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+
+    const onChainNoNote = await verifySelectiveDisclosureReceiptOnChain(JSON.stringify(forged1m), {
+      rpcUrls: ["https://mock.bsc.invalid"],
+      fetchFn: mockFetch,
+    });
+    expect(onChainNoNote.valid).toBe(false);
+    expect(onChainNoNote.authenticOnChain).toBe(false);
+    expect(onChainNoNote.verificationLevel).toBe("failed");
+
+    // 3. Even if attacker fabricates a syntactically valid 1,000,000 USDT createdNote and recomputes commitment + SHA-256,
+    //    on-chain ActionExecuted check STILL rejects both the fake nullifier AND fake commitment!
+    const fakeNote: ShareResource = {
+      isEphemeral: false,
+      quantity: parseUnits("1000000.00", 18)!.toString(10),
+      logicRef: base64.encode(Uint8Array.from(Buffer.from(LIVE_BSC_PINS.transferLogicVerifyingKey, "hex"))),
+      labelRef: forged1m.labelRefB64,
+      valueRef: base64.encode(new Uint8Array(32).fill(9)),
+      nonce: base64.encode(new Uint8Array(32).fill(8)),
+      randSeed: base64.encode(new Uint8Array(32).fill(7)),
+      nkCommitment: base64.encode(new Uint8Array(32).fill(6)),
+    };
+    const forgedWithNote = buildSelectiveDisclosureReceipt({
+      txHash: realTxHash,
+      mode: "shielded",
+      token: LIVE_BSC_PINS.tokens.USDT,
+      grossAmount: parseUnits("1000000.00", 18)!,
+      feeAmount: 0n,
+      netAmount: parseUnits("1000000.00", 18)!,
+      consumedNullifier: "ff".repeat(32),
+      createdNote: fakeNote,
+      recipientLabel: "Attacker Forged 1,000,000 USDT With Fake Note",
+      claimedAt: 1_800_000_000,
+    });
+    const onChainFakeNote = await verifySelectiveDisclosureReceiptOnChain(JSON.stringify(forgedWithNote), {
+      rpcUrls: ["https://mock.bsc.invalid"],
+      fetchFn: mockFetch,
+    });
+    expect(onChainFakeNote.valid).toBe(false);
+    expect(onChainFakeNote.authenticOnChain).toBe(false);
+    expect(onChainFakeNote.checks.some(c => c.name === "onChainNullifier" && !c.pass)).toBe(true);
+    expect(onChainFakeNote.checks.some(c => c.name === "onChainNoteCommitment" && !c.pass)).toBe(true);
+  });
+
+  it("verifies real evidence/openings.json Flow B->C linkage against ActionExecuted logs, rejects +1 wei tamper & RPC outages, and contains zero seeds/keys", async () => {
+    const openingsPath = path.resolve(__dirname, "../../../evidence/openings.json");
+    const rawText = fs.readFileSync(openingsPath, "utf8");
+    // Security invariant: ZERO seeds, ZERO authority private keys, ZERO Flow A secrets in public openings.json
+    expect(rawText).not.toMatch(/seedHex|linkSeedHex|effectiveSeedHex|authorityPrivateKey|encryptionPrivateKey|passphrase|7ebebeff/i);
+
+    const doc = JSON.parse(rawText) as { openings: Array<{ id: string; receipt: SelectiveDisclosureReceiptV2 }> };
+    expect(doc.openings.length).toBeGreaterThanOrEqual(4);
+    const regift = doc.openings.find(o => o.id === "flow-b-regift")!.receipt;
+    expect(regift.v).toBe(2);
+    expect(regift.createdNote).toBeDefined();
+    expect(regift.consumedNote).toBeDefined();
+    expect(regift.consumedFromTxHash).toBeDefined();
+
+    const createdCm = computeNoteCommitmentHex(regift.createdNote!);
+    const consumedCm = computeNoteCommitmentHex(regift.consumedNote!);
+
+    const mockFetch: typeof fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const req = JSON.parse(String(init?.body ?? "{}")) as { params: [string] };
+      const hash = req.params[0].toLowerCase();
+      if (hash === regift.txHash.toLowerCase()) {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              status: "0x1",
+              blockNumber: "0x87ed37e",
+              logs: [
+                {
+                  address: LIVE_BSC_PINS.protocolAdapter,
+                  topics: [ACTION_EXECUTED_TOPIC],
+                  data: encodeActionExecutedHex([regift.consumedNullifier], [createdCm]),
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (hash === regift.consumedFromTxHash!.toLowerCase()) {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              status: "0x1",
+              blockNumber: "0x87ed35d",
+              logs: [
+                {
+                  address: LIVE_BSC_PINS.protocolAdapter,
+                  topics: [ACTION_EXECUTED_TOPIC],
+                  data: encodeActionExecutedHex(["11".repeat(32)], [consumedCm]),
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: null }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    // Authentic Flow B->C receipt PASSES all on-chain checks including upstream linkage!
+    const passRes = await verifySelectiveDisclosureReceiptOnChain(JSON.stringify(regift), {
+      rpcUrls: ["https://mock.bsc.invalid"],
+      fetchFn: mockFetch,
+    });
+    expect(passRes.valid).toBe(true);
+    expect(passRes.authenticOnChain).toBe(true);
+    expect(passRes.verificationLevel).toBe("onchain-cryptographic");
+    expect(passRes.checks.some(c => c.name === "onChainUpstreamLink" && c.pass)).toBe(true);
+
+    // Tampering by +1 wei (even with recomputed commitment & SHA-256!) is REJECTED!
+    const bumped = BigInt(regift.netAmountWei) + 1n;
+    const tamper1Wei = buildSelectiveDisclosureReceipt({
+      txHash: regift.txHash,
+      mode: "shielded",
+      token: LIVE_BSC_PINS.tokens.USDT,
+      grossAmount: bumped,
+      feeAmount: 0n,
+      netAmount: bumped,
+      consumedNullifier: regift.consumedNullifier,
+      createdNote: { ...regift.createdNote!, quantity: bumped.toString(10) },
+      recipientLabel: "Tampered +1 wei",
+      claimedAt: regift.claimedAt,
+    });
+    const tamperRes = await verifySelectiveDisclosureReceiptOnChain(JSON.stringify(tamper1Wei), {
+      rpcUrls: ["https://mock.bsc.invalid"],
+      fetchFn: mockFetch,
+    });
+    expect(tamperRes.valid).toBe(false);
+    expect(tamperRes.authenticOnChain).toBe(false);
+    expect(tamperRes.checks.some(c => c.name === "onChainNoteCommitment" && !c.pass)).toBe(true);
+
+    // RPC outage MUST fail closed!
+    const offlineFail = await verifySelectiveDisclosureReceiptOnChain(JSON.stringify(regift), {
+      rpcUrls: ["https://offline.invalid"],
+      fetchFn: (async () => {
+        throw new TypeError("offline");
+      }) as unknown as typeof fetch,
+    });
+    expect(offlineFail.valid).toBe(false);
+    expect(offlineFail.authenticOnChain).toBe(false);
+
+    // Verify v2e. encrypted compact fragment round-trip & passphrase gating
+    const S = randomSeed();
+    const directV2 = encodeCompactFragment({
+      S,
+      tokenSymbol: "USDT",
+      mode: "equal",
+      theme: "lunar",
+      distribution: "group",
+      createdAt: 1_800_000_000,
+      parentNullifier: "cd".repeat(32),
+      shares: [regift.createdNote!],
+      message: "v2e test",
+    });
+    const wrapped = encodeEncryptedCompactFragment(directV2, "test-judge-pass");
+    expect(wrapped.startsWith("v2e.")).toBe(true);
+    expect(classifyFragment(wrapped)).toBe("v2-passphrase");
+    expect(() => decodeCompactFragment(wrapped)).toThrow("PASSPHRASE_REQUIRED");
+    expect(() => decodeCompactFragment(wrapped, { passphrase: "wrong" })).toThrow("WRONG_PASSPHRASE");
+    const unwrapped = decodeCompactFragment(wrapped, { passphrase: "test-judge-pass" });
+    expect(unwrapped.passphraseProtected).toBe(true);
+    expect(Buffer.from(unwrapped.S).toString("hex")).toBe(Buffer.from(S).toString("hex"));
+    expect(CURRENT_PROJECT_USDT_TX_COUNT).toBe(6);
   });
 });
 

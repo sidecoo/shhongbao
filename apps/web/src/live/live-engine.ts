@@ -1267,6 +1267,7 @@ export async function claimLiveShare(args: {
       feeAmount: 0n,
       netAmount: built.netAmount,
       consumedNullifier: entry.nullifier,
+      ...(wireRes ? { createdNote: wireRes } : {}),
       recipientLabel,
     });
 

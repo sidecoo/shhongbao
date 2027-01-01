@@ -88,6 +88,8 @@ export interface SampleHeroState {
   claimedShareIndex: number;
   /** True when the live judge packet's shares are all spent on-chain; swaps Hero CTA cleanly to interactive demo (P1-3). */
   judgeAllClaimed: boolean;
+  /** Remaining unclaimed shares in Flow A Judge Packet measured from live Worker nullifier snapshot. */
+  judgeRemainingShares: number | null;
   judgeStatusChecked: boolean;
 }
 
@@ -100,6 +102,7 @@ export function createInitialSampleHeroState(): SampleHeroState {
     showProverNote: false,
     claimedShareIndex: 0,
     judgeAllClaimed: false,
+    judgeRemainingShares: null,
     judgeStatusChecked: false,
   };
 }
@@ -242,7 +245,7 @@ export function renderSampleHeroHtml(
         <div class="envelope-hero-inner">
           <div class="envelope-hero-top">
             <span class="demo-pill">${esc(liveJudgeAvailable ? t(locale, "heroJudgeLiveBadge") : judgeExhausted ? t(locale, "heroJudgeClaimedBadge") : t(locale, "heroDemoBadge"))}</span>
-            <span class="mono hero-asset-meta">${liveJudgeAvailable ? esc(`${JUDGE_LIVE_PACKET.shareCount} × ${JUDGE_LIVE_PACKET.perShareDisplay} · $0 Gas`) : esc(`${preset.perShare} ${preset.symbol} · ${preset.approxUsd} · $0 Gas`)}</span>
+            <span class="mono hero-asset-meta">${liveJudgeAvailable ? esc(`${state.judgeRemainingShares ?? JUDGE_LIVE_PACKET.shareCount}/${JUDGE_LIVE_PACKET.shareCount} × ${JUDGE_LIVE_PACKET.perShareDisplay} · $0 Gas`) : esc(`${preset.perShare} ${preset.symbol} · ${preset.approxUsd} · $0 Gas`)}</span>
           </div>
           ${assetBar(true)}
           ${themeTabs}
@@ -389,9 +392,6 @@ export function renderSampleHeroHtml(
         <p class="eyebrow">${esc(t(locale, "heroEyebrow"))}</p>
         <h1 id="hero-heading" tabindex="-1">${esc(t(locale, "heroHeading"))}</h1>
         <p class="page-lead">${esc(t(locale, "heroLead"))}</p>
-        <div class="partner-growth-pill" role="note">
-          <strong>AnomaPay Growth Engine:</strong> ${esc(t(locale, "heroPartnerBanner"))}
-        </div>
       </div>
 
       <div class="hero-split">
@@ -400,9 +400,9 @@ export function renderSampleHeroHtml(
         </div>
 
         <div class="hero-proof-col">
-          <div class="sheet" style="padding:1.1rem 1.2rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.65rem;">
-              <h2 style="margin:0;font-size:1.1rem;">${esc(t(locale, "heroCompareTitle"))}</h2>
+          <div class="sheet hero-compact-sheet">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.5rem;">
+              <h2 style="margin:0;font-size:1.05rem;">${esc(t(locale, "heroCompareTitle"))}</h2>
               <span class="badge badge-hidden">${esc(t(locale, "heroCompareBadge"))}</span>
             </div>
             <div class="contrast-grid">
@@ -425,13 +425,13 @@ export function renderSampleHeroHtml(
             </div>
           </div>
 
-          <div class="sheet" style="padding:1.05rem 1.2rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+          <div class="sheet hero-compact-sheet">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.4rem;">
               <span class="stat-label" style="color:var(--ink);">${esc(t(locale, "heroProofsTitle"))}</span>
               <span class="badge badge-hidden">Chain 56 · 3 Live Assets · 35 Supported</span>
             </div>
-            <p class="field-hint" style="margin:0 0 0.5rem;font-size:0.78rem;">${esc(t(locale, "heroFlowsSub"))}</p>
-            <div class="proof-pills proof-pills-featured" style="margin-bottom:0.55rem;">
+            <p class="field-hint" style="margin:0 0 0.45rem;font-size:0.77rem;">${esc(t(locale, "heroFlowsSub"))}</p>
+            <div class="proof-pills proof-pills-featured" style="margin-bottom:0.45rem;">
               ${WAVE_C2_MAINNET_FLOWS.map(
                 f => `
                   <div class="proof-pill-item is-featured" title="${esc(f.detail)}">
@@ -460,11 +460,11 @@ export function renderSampleHeroHtml(
               ).join("")}
             </div>
 
-            <details class="tech-drawer" style="margin-top:0.75rem;">
+            <details class="tech-drawer" style="margin-top:0.6rem;">
               <summary>${esc(t(locale, "heroTechSummary"))}</summary>
               <div class="tech-drawer-body">
                 <p style="margin:0 0 0.5rem;font-size:0.83rem;color:var(--ink-2);">
-                  Settled directly on BSC Mainnet (<code>chainId 56</code>) against official AnomaPay ProtocolAdapter v2.0.2 (<code>0x96F77C…053b</code>), ERC-20 Forwarder (<code>0x4902fD…a607</code>), and zero-credential <code>pay.v2.prod.heliax.app</code> (35 official <code>feeEnabled</code> BSC tokens). Persistent SQLite Durable Object worker tracks nullifiers &amp; Same-Denomination Public Transfers with per-chunk cursor persistence and live block-lag reporting.
+                  Settled directly on BSC Mainnet (<code>chainId 56</code>) against official AnomaPay ProtocolAdapter v2.0.2 (<code>0x96F77C…053b</code>), ERC-20 Forwarder (<code>0x4902fD…a607</code>), and zero-credential <code>pay.v2.prod.heliax.app</code> (35 official <code>feeEnabled</code> BSC tokens). Builds and checks transactions in-browser; AnomaPay's delegated prover generates the proof. Persistent SQLite Durable Object worker tracks nullifiers &amp; Same-Denomination Public Transfers with per-chunk cursor persistence and live block-lag reporting.
                 </p>
                 <div class="btn-row">
                   <a href="${esc(UPSTREAM_ISSUE_URL)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">Upstream Issue #88 ↗</a>
@@ -477,6 +477,10 @@ export function renderSampleHeroHtml(
             </details>
           </div>
         </div>
+      </div>
+
+      <div class="partner-growth-pill" role="note">
+        <strong>AnomaPay Growth Engine:</strong> ${esc(t(locale, "heroPartnerBanner"))}
       </div>
     </section>
   `;

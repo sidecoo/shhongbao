@@ -785,6 +785,12 @@ describe("shhongbao worker v3 A2: address-free GET /anonymity-stats histogram", 
     expect(json.degraded).toBe(false);
     expect(json.metricLabel).toBe("Same-Denomination Public Transfers");
     expect(json.includesProjectTxCount).toBe(4);
+    // Verify post-Wave-C2 blocks (>= 142,533,328) include all 6 cumulative project USDT transfers (4 baseline + 2 Wave C2 wraps)
+    const { projectTxCountThroughBlock } = await import("../src/anonymity.js");
+    expect(projectTxCountThroughBlock(142_464_710)).toBe(4);
+    expect(projectTxCountThroughBlock(142_532_916)).toBe(5);
+    expect(projectTxCountThroughBlock(142_533_328)).toBe(6);
+    expect(projectTxCountThroughBlock(143_000_000)).toBe(6);
     expect(json.chainHead).toBe(142_467_225);
     // Real measured lag behind chainHead (15-block BSC confirmation lag; NEVER hardcoded 0!)
     expect(json.gapBlocks).toBe(15);

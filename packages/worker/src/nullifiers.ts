@@ -204,7 +204,7 @@ export interface SyncRpcOptions {
  * 1. Enforces mandatory `ActionExecuted` topic0 filter.
  * 2. Requires secondary RPC agreement within `maxDivergenceBlocks` — fails closed WITHOUT advancing cursor on divergence.
  * 3. Applies 15-block BSC confirmation lag (`confirmedHead = min(primaryHead, secondaryHead) - confirmationLagBlocks`).
- * 4. For BSC Mainnet production ProtocolAdapter (confirmedHead >= historical baseline), seeds all 1,531 verified
+ * 4. For BSC Mainnet production ProtocolAdapter (confirmedHead >= historical baseline), seeds all 1,568 verified
  *    historical nullifiers (including 2026-12-19 claimed shares) and continuously advances `toBlock + 1` in
  *    gap-free chunks persisted in durable storage (SQLite Durable Object or KV).
  */

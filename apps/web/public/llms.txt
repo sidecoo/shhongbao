@@ -22,8 +22,8 @@
 - Self-Hosted Persistent Nullifier & Transfer Stats Worker (v6.1.0 · Cloudflare SQLite Durable Object `SHHONGBAO_STATE`):
   - `https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev`
   - `GET /health` (reports `storageBackend: "durable-object-sqlite"`, `nullifierCount`, `syncedToBlock`, `chainHead`, real `nullifierGapBlocks`, `anonymityGapBlocks`, `anonymityDegraded`)
-  - `GET /nullifiers` (continuous full snapshot retaining 1,568+ BSC nullifiers including all 2026-12-19 claims; client compares locally)
-  - `GET /anonymity-stats` (address-free Same-Denomination Public Transfers histogram accumulated per chunk with real measured `gapBlocks = max(0, chainHead - toBlock)`; explicitly marks `includesProjectTxCount: 4`)
+  - `GET /nullifiers` (continuous full snapshot retaining 1,600+ and growing BSC nullifiers including all 2026-12-19 & Wave C2 claims; client compares locally)
+  - `GET /anonymity-stats` (address-free Same-Denomination Public Transfers histogram accumulated per chunk with real measured `gapBlocks = max(0, chainHead - toBlock)`; explicitly marks `includesProjectTxCount: 6` cumulatively — 4 pre-12/31 baseline + 2 Wave C2 USDT wraps)
   - `POST /nullifiers/check` is permanently `410 Gone` to prevent per-share interest leakage.
 - Zero-Key Local Agent MCP Server (`packages/mcp` / `@shhongbao/mcp`, JSON-RPC 2.0):
   - Tools: `shhongbao_check_anonymity_buckets`, `shhongbao_plan_packet`, `shhongbao_verify_pay_address`, `shhongbao_verify_receipt_and_recovery`
@@ -31,6 +31,8 @@
 ## 2. Compact URL `#fragment` Format (Zero-Backend Live Links, v2 & v3 Multi-Asset)
 - Direct bearer link: `https://shhongbao.sidecoo.com/#/c#v2.<base64url(seed32 || body)>`
 - Passphrase-protected link: `https://shhongbao.sidecoo.com/#/c#v2p.<base64url(seedLink32 || gcmNonce12 || AES-256-GCM(manifestKey(scrypt(passphrase)), body))>`
+- Passphrase-encrypted bearer envelope: `https://shhongbao.sidecoo.com/#/c#v2e.<base64url(salt32 || gcmNonce12 || AES-256-GCM(manifestKey(passphraseSeed(salt32, passphrase)), seedEff32 || body))>`
+- Cryptographic Selective-Disclosure Receipt v2 (`evidence/openings.json` + `packages/core/src/receipt.ts`): binds claimed exact wei amounts to live BSC Mainnet `ActionExecuted` ARM commitments & nullifiers (fails closed on +1 wei tamper or forged nullifiers).
 - Supports v2 legacy USDT/USDC bodies and v3 extended bodies (35 official BSC tokens, 3 envelope themes `lunar|wedding|team`, and `individual|group` distribution flags).
 - Security invariant: The URL `#fragment` is NEVER sent in HTTP requests. Strip `#fragment` before logging or calling remote APIs.
 

@@ -38,6 +38,7 @@ import {
   unlockOrCreatePasskeyIdentity,
 } from "../src/live/passkey.js";
 import { classifyBscReceiptPrivacy } from "../src/live/tx-inspector.js";
+import { TRACK_PRESETS } from "../src/views/track-challenge.js";
 import { renderOfflineRedPacketSvg } from "../src/live/share-card.js";
 import { encodeQrMatrix, formatInfoBitsM, renderOfflineQrSvg, rsComputeRemainder } from "../src/live/qr.js";
 import { createInitialMobileSplitState, renderMobileSplitPreviewHtml } from "../src/views/mobile-split-preview.js";
@@ -1147,10 +1148,96 @@ describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher &
       expect(heroHtml).toContain(flow.hash);
     }
 
-    // Security guard: Flow A #v2p. bearer link is NEVER committed in judge-packet.ts
-    expect(JUDGE_LIVE_PACKET.liveFragment).toBe("");
-    expect(hasLiveJudgePacket(JUDGE_LIVE_PACKET)).toBe(false);
+    // Security guard (Attack 1 + P1-4): Flow A judge packet is wired ONLY as scrypt+AES-256-GCM #v2e. ciphertext
+    // plus 8 public one-way nullifiers (zero spend power), NEVER raw effectiveSeedHex or plaintext passphrase!
+    expect(JUDGE_LIVE_PACKET.liveFragment.startsWith("v2e.")).toBe(true);
+    expect(hasLiveJudgePacket(JUDGE_LIVE_PACKET)).toBe(true);
     expect(JUDGE_LIVE_PACKET.passphraseProtected).toBe(true);
+    expect(JUDGE_LIVE_PACKET.publicShareNullifiers).toHaveLength(8);
     expect(JUDGE_LIVE_PACKET.splitTxHash).toBe("0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b");
+    expect(() => decodeCompactFragment(JUDGE_LIVE_PACKET.liveFragment)).toThrow("PASSPHRASE_REQUIRED");
+    expect(() => decodeCompactFragment(JUDGE_LIVE_PACKET.liveFragment, { passphrase: "wrong-code" })).toThrow("WRONG_PASSPHRASE");
+
+    const judgePacketSrc = fs.readFileSync(path.resolve(__dirname, "../src/data/judge-packet.ts"), "utf8");
+    expect(judgePacketSrc).not.toMatch(/seedHex|effectiveSeedHex|linkSeedHex|privateKey|liveFragment:\s*["']v2\./);
+
+    // P0-1 regression: README.md & apps/web/src/main.ts both point to v6 demo video DLa9w2C3-E0 (never old v4 hlk9t-Od8is)
+    const readmeSrc = fs.readFileSync(path.resolve(__dirname, "../../../README.md"), "utf8");
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
+    expect(readmeSrc).toContain("https://youtu.be/DLa9w2C3-E0");
+    expect(readmeSrc).not.toContain("hlk9t-Od8is");
+    expect(mainSrc).toContain("https://youtu.be/DLa9w2C3-E0");
+    expect(mainSrc).not.toContain("hlk9t-Od8is");
+
+    // P0-3 UI regression: live-claim.ts NEVER displays green "✓ Receipt Authentic & Unmodified" from offline SHA-256
+    const liveClaimSrc = fs.readFileSync(path.resolve(__dirname, "../src/views/live-claim.ts"), "utf8");
+    expect(liveClaimSrc).not.toContain("Receipt Authentic & Unmodified");
+    expect(liveClaimSrc).toContain("verifySelectiveDisclosureReceiptOnChain");
+
+    // P0-4 regression: public control preset points to real AgcRedPackets #1 Claim #1 tx, and inspector distinguishes create vs claim
+    expect(TRACK_PRESETS.public).toBe("0xb017795a45e968af9a1b171c92cad05e0a41610ad684278b1217fb2672dc23a4");
+    const agcCreate = classifyBscReceiptPrivacy("0xd4134049ac9b2f7d55ae19be67159091b80c6c970949cc7eb6429b4975c6013a", {
+      status: "0x1",
+      blockNumber: "0x8268ab5",
+      logs: [
+        {
+          address: "0x63dea5acdbe1f27c968907d08610a5f0a0284ba6",
+          topics: [
+            ERC20_TRANSFER_TOPIC,
+            "0x000000000000000000000000536416ec0d1079bb2f54f5c8d9ba3c13e72966c2",
+            "0x00000000000000000000000023cede0f38e39924b215092710d95a6e1c9e7dfe",
+          ],
+          data: "0x000000000000000000000000000000000000000000084595161401484a000000",
+        },
+        {
+          address: "0x23cede0f38e39924b215092710d95a6e1c9e7dfe",
+          topics: [
+            "0xd0cfb6ff45a37325b1c71d80e3659367b2c18b5231124e831cbf61c47b536f7e",
+            "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x000000000000000000000000536416ec0d1079bb2f54f5c8d9ba3c13e72966c2",
+          ],
+          data:
+            "0x000000000000000000000000000000000000000000084595161401484a000000" +
+            "00000000000000000000000000000000000000000000000000000000000003e8",
+        },
+      ],
+    });
+    expect(agcCreate.exposedRecipientCount).toBe(0);
+    expect(agcCreate.headline).toContain("1,000 Plaintext Shares");
+
+    const agcClaim = classifyBscReceiptPrivacy(TRACK_PRESETS.public, {
+      status: "0x1",
+      blockNumber: "0x8268df1",
+      logs: [
+        {
+          address: "0x23cede0f38e39924b215092710d95a6e1c9e7dfe",
+          topics: [
+            "0x4844c31a216dcc10f3d1ced6094a1fb621b0fa96ad1efa81db68d8b809b78a87",
+            "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x000000000000000000000000adf6e62ed128ed20c1139e3e29517ec178d547cc",
+          ],
+          data:
+            "0x0000000000000000000000000000000000000000000001bd5a6cf5bf9ddbe4c0" +
+            "00000000000000000000000000000000000000000000000000000000000003e7",
+        },
+        {
+          address: "0x63dea5acdbe1f27c968907d08610a5f0a0284ba6",
+          topics: [
+            ERC20_TRANSFER_TOPIC,
+            "0x00000000000000000000000023cede0f38e39924b215092710d95a6e1c9e7dfe",
+            "0x000000000000000000000000adf6e62ed128ed20c1139e3e29517ec178d547cc",
+          ],
+          data: "0x0000000000000000000000000000000000000000000001bd5a6cf5bf9ddbe4c0",
+        },
+      ],
+    });
+    expect(agcClaim.exposedRecipientCount).toBe(1);
+    expect(agcClaim.headline).toContain("1/1 Claimer Exposed");
+    expect(agcClaim.summary).toContain("999 public shares remaining");
+
+    // P0-5 CSS regression: responsive grids use minmax(0, 1fr) and .badge wraps cleanly on 390px viewports
+    const cssSrc = fs.readFileSync(path.resolve(__dirname, "../src/styles/main.css"), "utf8");
+    expect(cssSrc).not.toMatch(/grid-template-columns:\s*1fr;/);
+    expect(cssSrc).toMatch(/\.badge\s*\{[^}]*white-space:\s*normal;/);
   });
 });
