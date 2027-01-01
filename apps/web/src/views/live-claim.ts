@@ -377,8 +377,16 @@ export function renderLiveClaimView(
                     ${
                       state.pendingPassphraseFragment === JUDGE_LIVE_PACKET.liveFragment
                         ? `<div class="notice notice-ok" role="status">
-                             <strong>Live BSC Mainnet Judge Packet Loaded (${JUDGE_LIVE_PACKET.shareCount} × ${esc(JUDGE_LIVE_PACKET.perShareDisplay)} · Year of the Goat)</strong><br />
-                             Enter the Judge Passphrase from submission judge notes to decrypt this <code>#v2e.</code> packet locally in your browser and claim 1 real BSC Mainnet USDT share ($0.00 fee · 0 BNB gas).
+                             <strong>${esc(t(locale, "liveClaimJudgePacketTitle", { count: JUDGE_LIVE_PACKET.shareCount, amount: JUDGE_LIVE_PACKET.perShareDisplay }))}</strong><br />
+                             ${esc(t(locale, "liveClaimJudgePacketBody"))}
+                             ${
+                               JUDGE_LIVE_PACKET.publicDemoCode
+                                 ? `<div style="margin-top:0.45rem;font-size:0.84rem;">
+                                      <strong>${esc(t(locale, "liveClaimJudgeDemoCodeLabel"))}:</strong>
+                                      <code class="mono">${esc(JUDGE_LIVE_PACKET.publicDemoCode)}</code>
+                                    </div>`
+                                 : ""
+                             }
                            </div>`
                         : ""
                     }
@@ -391,6 +399,11 @@ export function renderLiveClaimView(
                     </div>
                     <div class="btn-row">
                       <button type="submit" class="btn btn-primary btn-sm" ${state.busy ? "disabled" : ""}>${esc(t(locale, "liveClaimUnlockBtn"))}</button>
+                      ${
+                        state.pendingPassphraseFragment === JUDGE_LIVE_PACKET.liveFragment && JUDGE_LIVE_PACKET.publicDemoCode
+                          ? `<button type="button" id="live-fill-judge-code-btn" class="btn btn-sm" ${state.busy ? "disabled" : ""}>${esc(t(locale, "liveClaimFillDemoCodeBtn"))}</button>`
+                          : ""
+                      }
                     </div>
                   </form>`
                 : ""
@@ -736,6 +749,7 @@ export function renderLiveClaimView(
       state.inspected = await inspectLivePacket(frag, { ...(passphrase ? { passphrase } : {}), workerUrl });
       state.pendingPassphraseFragment = null;
       state.passphraseInput = "";
+      state.revealPassphrase = false;
       state.linkInput = "";
       state.progress = null;
     } catch (err) {
@@ -743,6 +757,13 @@ export function renderLiveClaimView(
       if (msg === "PASSPHRASE_REQUIRED") {
         state.pendingPassphraseFragment = frag;
         state.linkInput = "";
+        if (frag === JUDGE_LIVE_PACKET.liveFragment && JUDGE_LIVE_PACKET.publicDemoCode) {
+          state.passphraseInput = JUDGE_LIVE_PACKET.publicDemoCode;
+          state.revealPassphrase = true;
+        } else {
+          state.passphraseInput = "";
+          state.revealPassphrase = false;
+        }
         state.error = null;
         state.progress = null;
       } else if (msg === "WRONG_PASSPHRASE") {
@@ -865,6 +886,13 @@ export function renderLiveClaimView(
   });
   document.getElementById("live-toggle-unlock-pw")?.addEventListener("click", () => {
     state.revealPassphrase = !state.revealPassphrase;
+    onRerender();
+  });
+  document.getElementById("live-fill-judge-code-btn")?.addEventListener("click", () => {
+    if (!JUDGE_LIVE_PACKET.publicDemoCode) return;
+    state.passphraseInput = JUDGE_LIVE_PACKET.publicDemoCode;
+    state.revealPassphrase = true;
+    state.error = null;
     onRerender();
   });
   document.getElementById("live-unlock-form")?.addEventListener("submit", e => {

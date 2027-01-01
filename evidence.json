@@ -120,7 +120,7 @@
     "nullifier": "0x30d2d81216fd24a3f914bf1866a3e18c37b6603909fb71c58968eff4cc905374",
     "commitments": 16,
     "ref": "0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b",
-    "what": "Live BSC Mainnet AnomaPay v2 Flow A Shielded Split 1->8 — Year-of-the-Goat Judge Red Packet (8 x 0.10 USDT shares + fee + padding = 16 Tier-16 commitments, passphrase-protected #v2p. shared privately in judge notes, 0 public ERC-20 transfers, 0 exposed recipients; block 142,532,997, gasUsed 845,938)",
+    "what": "Live BSC Mainnet AnomaPay v2 Flow A Shielded Split 1->8 — Year-of-the-Goat Public Judge Red Packet (8 x 0.10 USDT shares + fee + padding = 16 Tier-16 commitments, publicly unlockable #v2e. scrypt+AES-256-GCM live browser demo packet, first-come first-served with seamless interactive preview fallback at 0/8, 0 public ERC-20 transfers, 0 exposed recipients; block 142,532,997, gasUsed 845,938)",
     "at": "2026-12-31T09:08:47Z"
   },
   {
@@ -308,7 +308,7 @@
     "kind": "audit",
     "chain": "bsc",
     "ref": "https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health",
-    "what": "Live self-hosted Cloudflare Worker v6.1.0 with persistent SQLite Durable Object (SHHONGBAO_STATE): per-chunk durable block cursor retaining 1,583+ verified BSC Mainnet nullifiers (15/15 project settlement nullifiers retained across cold restarts) + address-free Same-Denomination Public Transfers histogram (277+ transfers, real measured gapBlocks = max(0, chainHead - toBlock)), fail-closed dual-RPC tip agreement across 3 eth_getLogs-capable public RPCs, 15-block lag, POST /nullifiers/check disabled (410 Gone)",
+    "what": "Live self-hosted Cloudflare Worker v6.1.0 with persistent SQLite Durable Object (SHHONGBAO_STATE): per-chunk durable block cursor retaining 1,583+ verified BSC Mainnet nullifiers (15/15 project settlement nullifiers retained across cold restarts) + address-free Same-Denomination Public Transfers histogram (293+ transfers, real measured gapBlocks = max(0, chainHead - toBlock)), fail-closed dual-RPC tip agreement across 3 eth_getLogs-capable public RPCs, 15-block lag, POST /nullifiers/check disabled (410 Gone)",
     "at": "2026-12-31T09:34:00Z"
   },
   {
@@ -326,7 +326,7 @@
   {
     "kind": "test",
     "ref": "packages/core/test/",
-    "what": "Unit, property (fast-check), frozen vectors, v2-v6 Permit2 + 35 official BSC assets with 9/18 decimal isolation & per-asset safety caps + pinned feePublicKeys + deterministic randSeed + compact #v2./#v2p. v3 themed/mode fragments + Same-Denomination Public Transfers guidance + AES-256-GCM .shhongbao encrypted backups + tamper-evident Selective-Disclosure Proof Receipts + regressions (196 tests passed)",
+    "what": "Unit, property (fast-check), frozen vectors, v2-v6 Permit2 + 35 official BSC assets with 9/18 decimal isolation & per-asset safety caps + pinned feePublicKeys + deterministic randSeed + compact #v2./#v2p. v3 themed/mode fragments + Same-Denomination Public Transfers guidance + AES-256-GCM .shhongbao encrypted backups + tamper-evident Selective-Disclosure Proof Receipts + regressions (198 tests passed)",
     "at": "2026-12-31T00:51:00Z"
   },
   {
@@ -356,7 +356,7 @@
   {
     "kind": "test",
     "ref": "packages/worker/test/worker.test.ts",
-    "what": "Cloudflare Worker v6.1.0 & ShhongbaoStateDO: write-once encrypted manifest store, per-IP rate limit, Bearer/HMAC gate, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, persistent historical nullifiers (1,568 incl. 12/19 claims), per-chunk durable persistence & real measured gapBlocks for Same-Denomination Public Transfers (274+ transfers), ShhongbaoStateDO SQLite TTL/nx tests, disabled per-share lookup (410) (16 tests passed)",
+    "what": "Cloudflare Worker v6.1.0 & ShhongbaoStateDO: write-once encrypted manifest store, per-IP rate limit, Bearer/HMAC gate, mandatory ActionExecuted topic0, 15-block lag, fail-closed dual-RPC sync, persistent historical nullifiers (1,568 incl. 12/19 claims), per-chunk durable persistence & real measured gapBlocks for Same-Denomination Public Transfers (293+ transfers), ShhongbaoStateDO SQLite TTL/nx tests, disabled per-share lookup (410) (16 tests passed)",
     "at": "2026-12-31T00:51:00Z"
   },
   {

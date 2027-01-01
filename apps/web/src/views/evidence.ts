@@ -48,9 +48,9 @@ interface SeparatedFlowSpec {
 const SEPARATED_MAINNET_FLOWS: readonly SeparatedFlowSpec[] = [
   {
     id: "Flow A",
-    title: "Flow A — Judge 1→8 USDT Year-of-the-Goat Packet",
-    badge: "USDT · Tier-16 · #v2p.",
-    summary: "0.85 USDT wrapped → 8 × 0.10 USDT shielded shares + fee + padding = 16 commitments (passphrase-protected #v2p. link shared privately in judge notes).",
+    title: "Flow A — Public Judge 1→8 USDT Year-of-the-Goat Packet",
+    badge: "USDT · Tier-16 · #v2e.",
+    summary: "0.85 USDT wrapped → 8 × 0.10 USDT shielded shares + fee + padding = 16 commitments (publicly unlockable #v2e. scrypt+AES-256-GCM live judge demo packet; auto-switches to interactive preview & 15 mainnet proofs at 0/8).",
     privacyNote: "0 public ERC-20 transfers on split · 0 exposed recipients",
   },
   {

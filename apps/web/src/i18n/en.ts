@@ -40,9 +40,9 @@ export const en = {
   heroAssetNvdab: "NVDAB Stock",
   heroAssetXan: "XAN Anoma",
   heroDemoBadge: "10-Second Interactive Demo · No Wallet Needed",
-  heroJudgeLiveBadge: "LIVE BSC MAINNET · Judge Demo Packet",
+  heroJudgeLiveBadge: "LIVE BSC MAINNET · Public Judge Packet",
   heroJudgeClaimedBadge: "Judge Packet Claimed · Interactive Demo",
-  heroJudgeClaimedBanner: "This live BSC Mainnet judge packet has already been claimed on-chain (nullifiers confirmed). Try the 10-second interactive preview below!",
+  heroJudgeClaimedBanner: "All 8 shares of this public BSC Mainnet judge packet have been claimed on-chain (0/8 remaining; nullifiers confirmed). Try the 10-second interactive preview below or verify all 15 mainnet settlements!",
   heroSampleGreeting: "Happy Year of the Goat (2027) — Private Gift",
   heroSampleGreetingWedding: "Wishing You a Lifetime of Joy — Private Gift",
   heroSampleGreetingTeam: "Thanks for Shipping! — Private Team Bounty",
@@ -213,6 +213,11 @@ export const en = {
   liveClaimLead:
     "Open any #v2. or #v2p. link with zero prior wallet and zero BNB gas. Claim privately with a Passkey ($0.00 fee), re-gift inside the shielded pool, or cash out to any 0x address.",
   liveClaimInputLabel: "Paste Private Red Packet Link (#v2.… or #v2p.…)",
+  liveClaimJudgePacketTitle: "Public Live BSC Mainnet Judge Packet ({count} × {amount} · Year of the Goat)",
+  liveClaimJudgePacketBody:
+    "First-come, first-served live mainnet demo (auto-switches to the 10-second interactive preview & 15 verified mainnet proofs at 0/8). Click Unlock Envelope below to run real #v2e. scrypt + AES-256-GCM decryption locally in your browser and claim 1 real BSC Mainnet USDT share ($0.00 fee · 0 BNB gas).",
+  liveClaimJudgeDemoCodeLabel: "Public Judge Demo Code — demonstrates real #v2e. scrypt + AES-256-GCM decryption in browser",
+  liveClaimFillDemoCodeBtn: "Fill Public Demo Code",
   liveClaimUnlockLabel: "Passphrase Required to Unlock Envelope",
   liveClaimUnlockBtn: "Unlock Envelope",
   liveClaimInspectBtn: "Open Link",

@@ -112,10 +112,10 @@ export const WAVE_C2_MAINNET_FLOWS = [
     flow: "Flow A",
     asset: "USDT",
     step: "A. 1→8 Year-of-the-Goat Split",
-    badge: "Tier-16 · #v2p.",
+    badge: "Tier-16 · #v2e.",
     hash: "0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b",
     blockNumber: 142532997,
-    detail: "0.85 USDT wrapped → 8 × 0.10 USDT Tier-16 padded shares (0 exposed recipients; passphrase-locked #v2p. shared in judge notes)",
+    detail: "0.85 USDT wrapped → 8 × 0.10 USDT Tier-16 padded shares (0 exposed recipients; publicly unlockable #v2e. live judge demo packet, first-come first-served)",
   },
   {
     flow: "Flow B",

@@ -1,6 +1,7 @@
 import "./styles/main.css";
 import { classifyFragment } from "@anomapay/core";
 import { ShhongbaoEngine, extractLinkSeed, type BackendMode } from "./engine.js";
+import { JUDGE_LIVE_PACKET } from "./data/judge-packet.js";
 import { createInitialSendState, renderSendView } from "./views/send.js";
 import { createInitialClaimState, renderClaimView } from "./views/claim.js";
 import { createInitialLiveSendState, renderLiveSendView } from "./views/live-send.js";
@@ -128,6 +129,13 @@ async function inspectCapturedFragment(fragment: string, isCompactLive = false):
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === "PASSPHRASE_REQUIRED") {
         liveClaimState.pendingPassphraseFragment = fragment;
+        if (fragment === JUDGE_LIVE_PACKET.liveFragment && JUDGE_LIVE_PACKET.publicDemoCode) {
+          liveClaimState.passphraseInput = JUDGE_LIVE_PACKET.publicDemoCode;
+          liveClaimState.revealPassphrase = true;
+        } else {
+          liveClaimState.passphraseInput = "";
+          liveClaimState.revealPassphrase = false;
+        }
         liveClaimState.error = null;
       } else {
         liveClaimState.inspected = null;

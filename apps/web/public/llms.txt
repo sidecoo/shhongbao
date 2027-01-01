@@ -38,7 +38,7 @@
 
 ## 3. Verified BSC Mainnet Settlement Proofs (15 ProtocolAdapter Settlements + 4 Permit2 Approvals, verifiable via `npm run proof`)
 ### 2026-12-31 Separated Multi-Asset & In-Pool Relay Flows (4/4 Flows, 13 Txs, 3 Assets: USDT, XAN, XAUM)
-- Flow A (Judge 1->8 USDT Year-of-the-Goat, 0.85 USDT, 8 x 0.10 USDT Tier-16, #v2p. kept off git):
+- Flow A (Public Live Judge Packet 1->8 USDT Year-of-the-Goat, 0.85 USDT, 8 x 0.10 USDT Tier-16, #v2e. scrypt+AES-256-GCM browser decryption demo, first-come first-served):
   - Approve: `0x12128996f810d0c918fe777d290fe70f6a357a4c39f1dddd7e7cdeedbbda6e56` (blk 142532881)
   - Wrap ($0 fee): `0xb9e5be3ea9bec813ef1e160f2c9583e72b8fd56a5052f385651498b0cdd278bf` (blk 142532916)
   - Split 1->8 Tier-16 (0 exposed): `0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b` (blk 142532997)

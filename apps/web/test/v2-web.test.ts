@@ -1108,7 +1108,7 @@ describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher &
     expect(regiftedHtml).toContain("Re-Gifted Inside Shielded Pool!");
   });
 
-  it("Wave C2 mainnet sync: registers all 13 separated BSC Mainnet txs (4 flows, 3 assets), renders 4 flow highlights in Hero, and keeps #v2p. judge bearer secret out of git", () => {
+  it("Wave C2 mainnet sync: registers all 13 separated BSC Mainnet txs (4 flows, 3 assets), renders 4 flow highlights in Hero, and verifies public #v2e. judge demo packet", () => {
     const waveC2Hashes = [
       // Flow A (1->8 USDT Year-of-the-Goat)
       "0x12128996f810d0c918fe777d290fe70f6a357a4c39f1dddd7e7cdeedbbda6e56",
@@ -1148,18 +1148,23 @@ describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher &
       expect(heroHtml).toContain(flow.hash);
     }
 
-    // Security guard (Attack 1 + P1-4): Flow A judge packet is wired ONLY as scrypt+AES-256-GCM #v2e. ciphertext
-    // plus 8 public one-way nullifiers (zero spend power), NEVER raw effectiveSeedHex or plaintext passphrase!
+    // Public Live Mainnet Judge Packet guard (Attack 1 + P1-4): Flow A judge packet is wired as scrypt+AES-256-GCM #v2e. ciphertext
+    // plus 8 public one-way nullifiers (zero spend power) and its public demo unlock code (NEVER raw effectiveSeedHex or private keys).
     expect(JUDGE_LIVE_PACKET.liveFragment.startsWith("v2e.")).toBe(true);
     expect(hasLiveJudgePacket(JUDGE_LIVE_PACKET)).toBe(true);
     expect(JUDGE_LIVE_PACKET.passphraseProtected).toBe(true);
+    expect(JUDGE_LIVE_PACKET.publicDemoCode).toBe("Goat2027-Anoma-9xK4mQ");
     expect(JUDGE_LIVE_PACKET.publicShareNullifiers).toHaveLength(8);
     expect(JUDGE_LIVE_PACKET.splitTxHash).toBe("0x7ebebeff30031d61236f38521e7c2bf10c9d535302422af4396e473cba9a3a3b");
     expect(() => decodeCompactFragment(JUDGE_LIVE_PACKET.liveFragment)).toThrow("PASSPHRASE_REQUIRED");
     expect(() => decodeCompactFragment(JUDGE_LIVE_PACKET.liveFragment, { passphrase: "wrong-code" })).toThrow("WRONG_PASSPHRASE");
+    const unlockedJudge = decodeCompactFragment(JUDGE_LIVE_PACKET.liveFragment, { passphrase: JUDGE_LIVE_PACKET.publicDemoCode });
+    expect(unlockedJudge.N).toBe(8);
+    expect(unlockedJudge.token.symbol).toBe("USDT");
 
     const judgePacketSrc = fs.readFileSync(path.resolve(__dirname, "../src/data/judge-packet.ts"), "utf8");
     expect(judgePacketSrc).not.toMatch(/seedHex|effectiveSeedHex|linkSeedHex|privateKey|liveFragment:\s*["']v2\./);
+    expect(judgePacketSrc).not.toMatch(/never committed to public git|shared privately in judge notes/i);
 
     // P0-1 regression: README.md & apps/web/src/main.ts both point to v7 demo video 8VQgCFkMX0E (never old v4 hlk9t-Od8is)
     const readmeSrc = fs.readFileSync(path.resolve(__dirname, "../../../README.md"), "utf8");
