@@ -1161,12 +1161,12 @@ describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher &
     const judgePacketSrc = fs.readFileSync(path.resolve(__dirname, "../src/data/judge-packet.ts"), "utf8");
     expect(judgePacketSrc).not.toMatch(/seedHex|effectiveSeedHex|linkSeedHex|privateKey|liveFragment:\s*["']v2\./);
 
-    // P0-1 regression: README.md & apps/web/src/main.ts both point to v6 demo video DLa9w2C3-E0 (never old v4 hlk9t-Od8is)
+    // P0-1 regression: README.md & apps/web/src/main.ts both point to v7 demo video 8VQgCFkMX0E (never old v4 hlk9t-Od8is)
     const readmeSrc = fs.readFileSync(path.resolve(__dirname, "../../../README.md"), "utf8");
     const mainSrc = fs.readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
-    expect(readmeSrc).toContain("https://youtu.be/DLa9w2C3-E0");
+    expect(readmeSrc).toContain("https://youtu.be/8VQgCFkMX0E");
     expect(readmeSrc).not.toContain("hlk9t-Od8is");
-    expect(mainSrc).toContain("https://youtu.be/DLa9w2C3-E0");
+    expect(mainSrc).toContain("https://youtu.be/8VQgCFkMX0E");
     expect(mainSrc).not.toContain("hlk9t-Od8is");
 
     // P0-3 UI regression: live-claim.ts NEVER displays green "✓ Receipt Authentic & Unmodified" from offline SHA-256

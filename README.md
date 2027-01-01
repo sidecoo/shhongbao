@@ -5,7 +5,7 @@
 > **Why It Matters for AnomaPay:** **Every red packet onboards up to 16 new shielded accounts to AnomaPay** — recipients open a zero-backend chat link (`#/c#v2.` or passphrase-locked `#/c#v2p.`) with **zero prior wallet**, **zero BNB gas**, and **`$0.00` fee for shielded in-pool claims** (or gasless fee-from-share for optional 0x cash-out). **Per-share amounts** and **who claimed what** stay hidden inside AnomaPay's shielded pool (initial Permit2 deposit totals and optional public 0x cash-outs remain public on BSC; see [`THREAT-MODEL.md`](THREAT-MODEL.md)).
 
 - **Live Web App:** https://shhongbao.sidecoo.com (EN / 繁體中文 · **Zero-Wait Festive Hero** + 1-Click USDT/Gold/Stock/XAN Switcher + **Dual-Phone Mobile Split-View** + Offline QR Share Cards + 35 Official BSC Assets + Passkey PRF)
-- **Demo Video:** https://youtu.be/DLa9w2C3-E0
+- **Demo Video:** https://youtu.be/8VQgCFkMX0E
 - **Source Repository:** https://github.com/sidecoo/shhongbao
 - **Live Persistent Worker (SQLite Durable Object · Per-Chunk Cursor):** [`/health`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/health) · [`/anonymity-stats`](https://shhongbao-worker.sidecoo-b20-guard-worker.workers.dev/anonymity-stats)
 - **Track:** AnomaPay — *Onchain Privacy Made Easy* (BNB Chain Privacy Hackathon)
