@@ -49,10 +49,10 @@ import {
   conservativeSplitFeeBufferWei,
   executeLiveSend,
   executeStep2Split,
+  fetchJudgePacketAvailability,
   fetchLiveBscAssets,
   fetchVerifiedLiveConfig,
   fetchWorkerAnonymityStats,
-  fetchWorkerNullifiers,
   formatLiveError,
   inspectLivePacket,
   reconstructResultFromLock,
@@ -745,7 +745,58 @@ export function renderLiveSendView(
     if (activeWallet && state.connectedAddress) void refreshBalance(activeWallet, state.connectedAddress, nextTok);
   };
 
-  bindSampleHeroEvents(container, state.sampleHero, onRerender, onOpenClaim, syncHeroAndSendAsset);
+  const refreshJudgePacketStatus = () => {
+    if (!hasLiveJudgePacket(JUDGE_LIVE_PACKET) || typeof fetch !== "function") return;
+    const publicNfs = JUDGE_LIVE_PACKET.publicShareNullifiers;
+    state.sampleHero.judgeStatus = "loading";
+    state.sampleHero.judgeStatusChecked = true;
+    if (publicNfs.length > 0) {
+      void fetchJudgePacketAvailability(publicNfs, workerUrl || DEFAULT_LIVE_WORKER_URL)
+        .then(avail => {
+          state.sampleHero.judgeStatus = avail.status;
+          state.sampleHero.judgeRemainingShares = avail.remaining;
+          state.sampleHero.judgeAllClaimed = avail.status === "depleted";
+          state.sampleHero.judgeSnapshotBlock = avail.toBlock;
+          onRerender();
+        })
+        .catch(() => {
+          state.sampleHero.judgeStatus = "unavailable";
+          state.sampleHero.judgeRemainingShares = null;
+          state.sampleHero.judgeAllClaimed = false;
+          state.sampleHero.judgeSnapshotBlock = null;
+          onRerender();
+        });
+    } else if (opts.wasmReady !== false && !JUDGE_LIVE_PACKET.passphraseProtected) {
+      void inspectLivePacket(JUDGE_LIVE_PACKET.liveFragment, { workerUrl: workerUrl || DEFAULT_LIVE_WORKER_URL })
+        .then(inspected => {
+          if (inspected.nullifierSource === "worker") {
+            const remaining = inspected.shares.filter(s => !s.claimed).length;
+            state.sampleHero.judgeRemainingShares = remaining;
+            state.sampleHero.judgeAllClaimed = remaining === 0;
+            state.sampleHero.judgeStatus = remaining === 0 ? "depleted" : "live";
+            state.sampleHero.judgeSnapshotBlock = inspected.nullifierSnapshotBlock || null;
+          } else {
+            state.sampleHero.judgeStatus = "unavailable";
+            state.sampleHero.judgeRemainingShares = null;
+            state.sampleHero.judgeAllClaimed = false;
+            state.sampleHero.judgeSnapshotBlock = null;
+          }
+          onRerender();
+        })
+        .catch(() => {
+          state.sampleHero.judgeStatus = "unavailable";
+          state.sampleHero.judgeRemainingShares = null;
+          state.sampleHero.judgeAllClaimed = false;
+          state.sampleHero.judgeSnapshotBlock = null;
+          onRerender();
+        });
+    }
+  };
+
+  bindSampleHeroEvents(container, state.sampleHero, onRerender, onOpenClaim, syncHeroAndSendAsset, () => {
+    refreshJudgePacketStatus();
+    onRerender();
+  });
   bindMobileSplitPreviewEvents(container, state.mobileSplit, {
     asset: state.sampleHero.asset,
     theme: state.sampleHero.theme,
@@ -758,37 +809,9 @@ export function renderLiveSendView(
   });
   bindTrackChallengeEvents(container, state.trackChallenge, onRerender);
 
-  // Dynamically check whether the live judge packet (including passphrase-protected #v2p./#v2e.) has been claimed (P1-4)
+  // Dynamically check live remaining shares for the public mainnet judge packet with honest depletion & RPC-unavailable fallback
   if (!state.sampleHero.judgeStatusChecked && hasLiveJudgePacket(JUDGE_LIVE_PACKET) && typeof fetch === "function") {
-    const publicNfs = JUDGE_LIVE_PACKET.publicShareNullifiers;
-    if (publicNfs.length > 0) {
-      state.sampleHero.judgeStatusChecked = true;
-      void fetchWorkerNullifiers(workerUrl || DEFAULT_LIVE_WORKER_URL)
-        .then(snap => {
-          if (!snap.ok) return;
-          const remaining = publicNfs.filter(nf => !snap.set.has(nf.toLowerCase())).length;
-          state.sampleHero.judgeRemainingShares = remaining;
-          state.sampleHero.judgeAllClaimed = remaining === 0;
-          onRerender();
-        })
-        .catch(() => {
-          // leave judge button intact if Worker check fails
-        });
-    } else if (opts.wasmReady !== false && !JUDGE_LIVE_PACKET.passphraseProtected) {
-      state.sampleHero.judgeStatusChecked = true;
-      void inspectLivePacket(JUDGE_LIVE_PACKET.liveFragment, { workerUrl: workerUrl || DEFAULT_LIVE_WORKER_URL })
-        .then(inspected => {
-          if (inspected.nullifierSource === "worker") {
-            const remaining = inspected.shares.filter(s => !s.claimed).length;
-            state.sampleHero.judgeRemainingShares = remaining;
-            state.sampleHero.judgeAllClaimed = remaining === 0;
-            onRerender();
-          }
-        })
-        .catch(() => {
-          // leave judge button intact if check fails
-        });
-    }
+    refreshJudgePacketStatus();
   }
 
   // Dynamically load live 35-asset BSC list from /configuration/all once in background

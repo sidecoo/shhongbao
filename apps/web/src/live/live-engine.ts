@@ -1077,23 +1077,87 @@ export async function scanGalileoV2Inbox(args: {
   };
 }
 
+export interface WorkerNullifierSnapshot {
+  set: Set<string>;
+  toBlock: number;
+  ok: boolean;
+  gapBlocks?: number;
+  chainHead?: number;
+}
+
+export type JudgePacketLiveStatus = "loading" | "live" | "depleted" | "unavailable";
+
+export interface JudgePacketAvailability {
+  status: Exclude<JudgePacketLiveStatus, "loading">;
+  remaining: number | null;
+  total: number;
+  toBlock: number | null;
+}
+
 /**
  * Fetches full nullifier snapshot from our self-hosted Worker (zero per-share lookup; client compares locally).
  */
 export async function fetchWorkerNullifiers(
   workerUrl: string = DEFAULT_LIVE_WORKER_URL,
   fetchFn: typeof fetch = fetch,
-): Promise<{ set: Set<string>; toBlock: number; ok: boolean }> {
+): Promise<WorkerNullifierSnapshot> {
   try {
     const clean = workerUrl.replace(/\/+$/, "");
     const res = await fetchFn(`${clean}/nullifiers`, { headers: { accept: "application/json" } });
     if (!res.ok) return { set: new Set(), toBlock: 0, ok: false };
-    const data = (await res.json()) as { nullifiers?: string[]; toBlock?: number };
-    const set = new Set((data.nullifiers ?? []).map(n => n.replace(/^0x/i, "").toLowerCase()));
-    return { set, toBlock: data.toBlock ?? 0, ok: true };
+    const data = (await res.json()) as {
+      nullifiers?: unknown;
+      toBlock?: unknown;
+      gapBlocks?: unknown;
+      chainHead?: unknown;
+    };
+    if (!Array.isArray(data.nullifiers)) {
+      return { set: new Set(), toBlock: 0, ok: false };
+    }
+    const toBlock = typeof data.toBlock === "number" && Number.isFinite(data.toBlock) ? data.toBlock : 0;
+    const gapBlocks = typeof data.gapBlocks === "number" && Number.isFinite(data.gapBlocks) ? data.gapBlocks : undefined;
+    const chainHead = typeof data.chainHead === "number" && Number.isFinite(data.chainHead) ? data.chainHead : undefined;
+    const set = new Set(
+      data.nullifiers
+        .filter((n): n is string => typeof n === "string")
+        .map(n => n.replace(/^0x/i, "").toLowerCase()),
+    );
+    return {
+      set,
+      toBlock,
+      ok: true,
+      ...(gapBlocks !== undefined ? { gapBlocks } : {}),
+      ...(chainHead !== undefined ? { chainHead } : {}),
+    };
   } catch {
     return { set: new Set(), toBlock: 0, ok: false };
   }
+}
+
+/**
+ * Evaluates live remaining unclaimed shares for the public mainnet judge packet against the Worker snapshot.
+ * Enforces fail-closed honest degradation: never fakes availability when Worker/RPC fails or returns an unindexed snapshot.
+ */
+export async function fetchJudgePacketAvailability(
+  publicNullifiers: readonly string[],
+  workerUrl: string = DEFAULT_LIVE_WORKER_URL,
+  fetchFn: typeof fetch = fetch,
+): Promise<JudgePacketAvailability> {
+  const total = publicNullifiers.length;
+  if (total === 0) {
+    return { status: "depleted", remaining: 0, total: 0, toBlock: null };
+  }
+  const snap = await fetchWorkerNullifiers(workerUrl, fetchFn);
+  if (!snap.ok || snap.toBlock <= 0) {
+    return { status: "unavailable", remaining: null, total, toBlock: null };
+  }
+  const remaining = publicNullifiers.filter(nf => !snap.set.has(nf.toLowerCase())).length;
+  return {
+    status: remaining === 0 ? "depleted" : "live",
+    remaining,
+    total,
+    toBlock: snap.toBlock,
+  };
 }
 
 /** Inspects a compact `#v2.` or `#v2p.` Live BSC link locally and checks claimed shares against Worker snapshot. */

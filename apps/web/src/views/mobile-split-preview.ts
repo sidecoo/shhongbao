@@ -67,8 +67,8 @@ function bridgeMessage(stage: SplitFlowStage, locale: Locale): { title: string; 
   }
   if (stage === "claimed") {
     return isZh
-      ? { title: "$0.00 池內完成", detail: "BscScan 暴露 0 個收款地址、0 筆單份金額" }
-      : { title: "$0.00 Shielded", detail: "0 recipient addresses & 0 amounts on BscScan" };
+      ? { title: "$0.00 池內完成", detail: "隱私領取紀錄不公開收款地址與單份金額" }
+      : { title: "$0.00 Shielded", detail: "Private claim records do not expose recipient addresses on-chain" };
   }
   return isZh
     ? { title: "全程不出池接力", detail: "直接從隱私池再包一封紅包 · 零公開出金" }

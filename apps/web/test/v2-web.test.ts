@@ -20,6 +20,7 @@ import {
   conservativeSplitFeeBufferWei,
   estimatePreWrapSplitBufferWei,
   executeStep2Split,
+  fetchJudgePacketAvailability,
   fetchLiveBscAssets,
   fetchWorkerAnonymityStats,
   fetchWorkerSyncFooterStatus,
@@ -1244,5 +1245,86 @@ describe("Wave C1: Offline ISO/IEC 18004 QR encoder, Multi-Asset Hero Switcher &
     const cssSrc = fs.readFileSync(path.resolve(__dirname, "../src/styles/main.css"), "utf8");
     expect(cssSrc).not.toMatch(/grid-template-columns:\s*1fr;/);
     expect(cssSrc).toMatch(/\.badge\s*\{[^}]*white-space:\s*normal;/);
+  });
+
+  it("Hero focus: dynamic live remaining packet count, honest depletion/RPC-unavailable degradation, collapsible proofs & honest copy", async () => {
+    const nfs = JUDGE_LIVE_PACKET.publicShareNullifiers;
+    const snap = buildFallbackAnonymitySnapshot();
+
+    // 1. Live availability readout: partial (5/8) and full (8/8)
+    const partialAvail = await fetchJudgePacketAvailability(nfs, "https://worker.invalid", async () =>
+      new Response(JSON.stringify({ toBlock: 142_921_000, nullifiers: [nfs[0], nfs[1], nfs[2]] }), { status: 200 }),
+    );
+    expect(partialAvail).toEqual({ status: "live", remaining: 5, total: 8, toBlock: 142_921_000 });
+
+    const liveHtml = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), judgeStatus: "live", judgeRemainingShares: 5, judgeSnapshotBlock: 142_921_000 },
+      "en",
+      snap,
+    );
+    expect(liveHtml).toContain("Claim a Real Mainnet 2027 Red Packet (0 Gas)");
+    expect(liveHtml).toContain("5 / 8 remaining");
+    expect(liveHtml).toContain("Private claim records do not expose recipient addresses on-chain");
+    // Dense technical details are inside a collapsed <details class="tech-drawer"> (not open by default)
+    expect(liveHtml).toContain('<details class="tech-drawer">');
+    expect(liveHtml).not.toContain('<details class="tech-drawer" open');
+
+    // 2. Loading state never fabricates "8 / 8 remaining" before Worker responds
+    const loadingHtml = renderSampleHeroHtml(createInitialSampleHeroState(), "en", snap);
+    expect(loadingHtml).toContain("Checking live on-chain count");
+    expect(loadingHtml).not.toContain("8 / 8 remaining");
+
+    // 3. Depleted state (0/8): honest badge + switches cleanly to Open Red Packet & receipt verifier
+    const depletedAvail = await fetchJudgePacketAvailability(nfs, "https://worker.invalid", async () =>
+      new Response(JSON.stringify({ toBlock: 142_921_100, nullifiers: [...nfs] }), { status: 200 }),
+    );
+    expect(depletedAvail).toEqual({ status: "depleted", remaining: 0, total: 8, toBlock: 142_921_100 });
+
+    const depletedHtml = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), judgeStatus: "depleted", judgeAllClaimed: true, judgeRemainingShares: 0 },
+      "en",
+      snap,
+    );
+    expect(depletedHtml).toContain("0 / 8 Remaining · Mainnet Packet Depleted");
+    expect(depletedHtml).toContain("Open Red Packet");
+    expect(depletedHtml).toContain("Verify Mainnet Receipts");
+    expect(depletedHtml).not.toContain("Claim a Real Mainnet 2027 Red Packet");
+
+    // 4. RPC / Worker failure: honest unavailable notice, NEVER fakes live availability
+    const failAvail = await fetchJudgePacketAvailability(nfs, "https://worker.invalid", async () =>
+      new Response("upstream error", { status: 503 }),
+    );
+    expect(failAvail).toEqual({ status: "unavailable", remaining: null, total: 8, toBlock: null });
+
+    const zeroBlockAvail = await fetchJudgePacketAvailability(nfs, "https://worker.invalid", async () =>
+      new Response(JSON.stringify({ toBlock: 0, nullifiers: [] }), { status: 200 }),
+    );
+    expect(zeroBlockAvail.status).toBe("unavailable");
+
+    const unavailableHtml = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), judgeStatus: "unavailable", judgeRemainingShares: null },
+      "en",
+      snap,
+    );
+    expect(unavailableHtml).toContain("Live Count Unavailable · RPC / Worker Offline");
+    expect(unavailableHtml).toContain("Retry Live Check");
+    expect(unavailableHtml).toContain("Open Red Packet");
+    expect(unavailableHtml).not.toContain("Claim a Real Mainnet 2027 Red Packet");
+    expect(unavailableHtml).not.toContain("8 / 8 remaining");
+
+    // 5. Mandatory Copy Honesty Check (EN + zh-TW + README)
+    const zhLiveHtml = renderSampleHeroHtml(
+      { ...createInitialSampleHeroState(), judgeStatus: "live", judgeRemainingShares: 8 },
+      "zh-TW",
+      snap,
+    );
+    expect(zhLiveHtml).toContain("隱私領取紀錄不公開收款地址");
+    expect(zhLiveHtml).toContain("8 / 8 份剩餘");
+    expect(zhLiveHtml).not.toMatch(/BscScan\s*零關聯|zero BscScan link/i);
+
+    const readmeSrc = fs.readFileSync(path.resolve(__dirname, "../../../README.md"), "utf8");
+    expect(readmeSrc).toContain("Private claim records do not expose recipient addresses on-chain");
+    expect(readmeSrc).toContain("docs/media/shhongbao-ui.png");
+    expect(readmeSrc).not.toMatch(/BscScan\s*零關聯|zero BscScan link/i);
   });
 });

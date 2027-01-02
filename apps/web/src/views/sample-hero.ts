@@ -9,6 +9,7 @@ import {
 import { JUDGE_LIVE_PACKET, hasLiveJudgePacket } from "../data/judge-packet.js";
 import { UPSTREAM_COMPARE_URL, UPSTREAM_FORK_COMMIT_URL, UPSTREAM_ISSUE_URL, UPSTREAM_PR90_URL } from "../data/telemetry.js";
 import { t, type Locale } from "../i18n/index.js";
+import type { JudgePacketLiveStatus } from "../live/live-engine.js";
 import { announce, esc } from "../ui-helpers.js";
 
 export type HeroAssetSymbol = "USDT" | "XAUM" | "NVDAB" | "XAN";
@@ -86,10 +87,14 @@ export interface SampleHeroState {
   demoClaimMode: "shielded" | "unwrap";
   showProverNote: boolean;
   claimedShareIndex: number;
+  /** Live on-chain availability of Flow A Judge Packet from durable Worker nullifier snapshot. */
+  judgeStatus: JudgePacketLiveStatus;
   /** True when the live judge packet's shares are all spent on-chain; swaps Hero CTA cleanly to interactive demo (P1-3). */
   judgeAllClaimed: boolean;
   /** Remaining unclaimed shares in Flow A Judge Packet measured from live Worker nullifier snapshot. */
   judgeRemainingShares: number | null;
+  /** BSC Mainnet block height at which the Worker nullifier snapshot was confirmed. */
+  judgeSnapshotBlock: number | null;
   judgeStatusChecked: boolean;
 }
 
@@ -101,8 +106,10 @@ export function createInitialSampleHeroState(): SampleHeroState {
     demoClaimMode: "shielded",
     showProverNote: false,
     claimedShareIndex: 0,
+    judgeStatus: "loading",
     judgeAllClaimed: false,
     judgeRemainingShares: null,
+    judgeSnapshotBlock: null,
     judgeStatusChecked: false,
   };
 }
@@ -214,10 +221,46 @@ export function renderSampleHeroHtml(
     stats: anonymityStats,
     minutesSincePacketCreated: 5,
   });
-  const liveJudgeAvailable = hasLiveJudgePacket(JUDGE_LIVE_PACKET) && !state.judgeAllClaimed;
-  const judgeExhausted = hasLiveJudgePacket(JUDGE_LIVE_PACKET) && state.judgeAllClaimed;
+  const hasPacket = hasLiveJudgePacket(JUDGE_LIVE_PACKET);
+  const totalShares = JUDGE_LIVE_PACKET.shareCount;
+  const effectiveJudgeStatus: JudgePacketLiveStatus = !hasPacket
+    ? "depleted"
+    : state.judgeAllClaimed || state.judgeStatus === "depleted" || state.judgeRemainingShares === 0
+      ? "depleted"
+      : state.judgeStatus === "unavailable"
+        ? "unavailable"
+        : state.judgeStatus === "live" && state.judgeRemainingShares !== null && state.judgeRemainingShares > 0
+          ? "live"
+          : "loading";
+  const showMainnetClaimCta = effectiveJudgeStatus === "live" || effectiveJudgeStatus === "loading";
+  const judgeExhausted = effectiveJudgeStatus === "depleted" && hasPacket;
+  const judgeUnavailable = effectiveJudgeStatus === "unavailable" && hasPacket;
   const themeClass = `theme-${state.theme}`;
   const categoryLabel = locale === "zh-TW" ? preset.categoryZh : preset.categoryEn;
+
+  const topStatusPill =
+    effectiveJudgeStatus === "live" || effectiveJudgeStatus === "loading"
+      ? t(locale, "heroJudgeLiveBadge")
+      : judgeExhausted
+        ? t(locale, "heroJudgeClaimedBadge")
+        : judgeUnavailable
+          ? t(locale, "heroJudgeUnavailableBadge")
+          : t(locale, "heroDemoBadge");
+
+  const blockTitle = state.judgeSnapshotBlock
+    ? `Verified against BSC Mainnet block #${state.judgeSnapshotBlock.toLocaleString()}`
+    : "";
+
+  const liveCountMetaText =
+    effectiveJudgeStatus === "live" && state.judgeRemainingShares !== null
+      ? `${t(locale, "heroJudgeRemainingLabel", { remaining: state.judgeRemainingShares, total: totalShares })} · ${JUDGE_LIVE_PACKET.perShareDisplay} · 0 Gas`
+      : effectiveJudgeStatus === "loading"
+        ? `${t(locale, "heroJudgeCheckingMeta")} · ${JUDGE_LIVE_PACKET.perShareDisplay} · 0 Gas`
+        : judgeExhausted
+          ? t(locale, "heroJudgeDepletedMeta", { total: totalShares })
+          : judgeUnavailable
+            ? t(locale, "heroJudgeUnavailableMeta")
+            : `${preset.perShare} ${preset.symbol} · ${preset.approxUsd} · 0 Gas`;
 
   const assetBar = (darkSurface: boolean) => `
     <div class="hero-asset-bar ${darkSurface ? "on-dark" : "on-light"}" role="group" aria-label="${esc(t(locale, "heroAssetLabel"))}">
@@ -244,11 +287,9 @@ export function renderSampleHeroHtml(
         <div class="envelope-flap-arch" aria-hidden="true"></div>
         <div class="envelope-hero-inner">
           <div class="envelope-hero-top">
-            <span class="demo-pill">${esc(liveJudgeAvailable ? t(locale, "heroJudgeLiveBadge") : judgeExhausted ? t(locale, "heroJudgeClaimedBadge") : t(locale, "heroDemoBadge"))}</span>
-            <span class="mono hero-asset-meta">${liveJudgeAvailable ? esc(`${state.judgeRemainingShares ?? JUDGE_LIVE_PACKET.shareCount}/${JUDGE_LIVE_PACKET.shareCount} × ${JUDGE_LIVE_PACKET.perShareDisplay} · $0 Gas`) : esc(`${preset.perShare} ${preset.symbol} · ${preset.approxUsd} · $0 Gas`)}</span>
+            <span class="demo-pill ${judgeExhausted ? "is-depleted" : judgeUnavailable ? "is-unavailable" : ""}">${esc(topStatusPill)}</span>
+            <span class="mono hero-live-count-pill is-${esc(effectiveJudgeStatus)}" aria-live="polite" ${blockTitle ? `title="${esc(blockTitle)}"` : ""}>${esc(liveCountMetaText)}</span>
           </div>
-          ${assetBar(true)}
-          ${themeTabs}
           ${
             judgeExhausted
               ? `<div class="hero-judge-exhausted-note" role="status">
@@ -261,11 +302,21 @@ export function renderSampleHeroHtml(
                  </div>`
               : ""
           }
+          ${
+            judgeUnavailable
+              ? `<div class="hero-judge-unavailable-note" role="status">
+                   <span>${esc(t(locale, "heroJudgeUnavailableBanner"))}</span>
+                   <div class="btn-row" style="margin-top:0.5rem;">
+                     <button type="button" id="hero-judge-retry-btn" class="btn btn-sm hero-secondary-btn">${esc(t(locale, "heroJudgeRetryBtn"))}</button>
+                   </div>
+                 </div>`
+              : ""
+          }
           <p class="envelope-hero-greeting">“${esc(greetingForTheme(state.theme, locale))}”</p>
           <p class="envelope-hero-sub">${esc(t(locale, "heroSampleSub", { amount: preset.perShare, symbol: preset.symbol, category: categoryLabel }))}</p>
           <div class="envelope-seal-row">
             ${
-              liveJudgeAvailable
+              showMainnetClaimCta
                 ? `<button type="button" id="hero-judge-live-btn" class="btn-gold-seal">
                      <span class="wax-emblem" aria-hidden="true">福</span>
                      <span>${esc(t(locale, "heroJudgeOpenBtn"))}</span>
@@ -277,10 +328,17 @@ export function renderSampleHeroHtml(
                      <span class="wax-emblem" aria-hidden="true">開</span>
                      <span>${esc(t(locale, "heroOpenBtn"))}</span>
                    </button>
+                   <a href="#track-heading" class="btn btn-sm hero-secondary-btn">
+                     ${esc(t(locale, "heroVerifyReceiptsBtn"))}
+                   </a>
                    <a href="#/claim" class="btn btn-sm hero-secondary-btn">
                      ${esc(t(locale, "heroHaveLinkBtn"))}
                    </a>`
             }
+          </div>
+          <div class="hero-preview-strip">
+            ${assetBar(true)}
+            ${themeTabs}
           </div>
           <p class="envelope-hero-foot">${esc(opts.wasmReady === false ? t(locale, "heroWasmWarming") : t(locale, "heroSampleFoot"))}</p>
         </div>
@@ -428,41 +486,42 @@ export function renderSampleHeroHtml(
           <div class="sheet hero-compact-sheet">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.4rem;">
               <span class="stat-label" style="color:var(--ink);">${esc(t(locale, "heroProofsTitle"))}</span>
-              <span class="badge badge-hidden">Chain 56 · 3 Live Assets · 35 Supported</span>
+              <span class="badge badge-hidden">Chain 56 · 0 Custom Contracts</span>
             </div>
-            <p class="field-hint" style="margin:0 0 0.45rem;font-size:0.77rem;">${esc(t(locale, "heroFlowsSub"))}</p>
-            <div class="proof-pills proof-pills-featured" style="margin-bottom:0.45rem;">
-              ${WAVE_C2_MAINNET_FLOWS.map(
-                f => `
-                  <div class="proof-pill-item is-featured" title="${esc(f.detail)}">
-                    <span class="proof-pill-step">${esc(f.step)} <span class="proof-pill-tag">${esc(f.badge)}</span></span>
-                    <span class="mono proof-pill-links">
-                      <a href="${LIVE_BSC_PINS.explorerTxPrefix}${esc(f.hash)}" target="_blank" rel="noopener noreferrer">${esc(f.hash.slice(0, 10))}… ↗</a>
-                      ·
-                      <a href="${LIVE_BSC_PINS.gnomaTxPrefix}${esc(f.hash)}" target="_blank" rel="noopener noreferrer">Gnoma</a>
-                    </span>
-                  </div>
-                `,
-              ).join("")}
-            </div>
-            <div class="proof-pills">
-              ${VERIFIED_MAINNET_PROOFS.map(
-                p => `
-                  <div class="proof-pill-item" title="${esc(p.detail)}">
-                    <span class="proof-pill-step">${esc(p.step)}</span>
-                    <span class="mono proof-pill-links">
-                      <a href="${LIVE_BSC_PINS.explorerTxPrefix}${esc(p.hash)}" target="_blank" rel="noopener noreferrer">${esc(p.hash.slice(0, 10))}… ↗</a>
-                      ·
-                      <a href="${LIVE_BSC_PINS.gnomaTxPrefix}${esc(p.hash)}" target="_blank" rel="noopener noreferrer">Gnoma</a>
-                    </span>
-                  </div>
-                `,
-              ).join("")}
-            </div>
+            <p class="field-hint" style="margin:0 0 0.55rem;font-size:0.81rem;">${esc(t(locale, "heroProofsSummaryLead"))}</p>
 
-            <details class="tech-drawer" style="margin-top:0.6rem;">
+            <details class="tech-drawer">
               <summary>${esc(t(locale, "heroTechSummary"))}</summary>
               <div class="tech-drawer-body">
+                <p class="field-hint" style="margin:0 0 0.45rem;font-size:0.77rem;">${esc(t(locale, "heroFlowsSub"))}</p>
+                <div class="proof-pills proof-pills-featured" style="margin-bottom:0.45rem;">
+                  ${WAVE_C2_MAINNET_FLOWS.map(
+                    f => `
+                      <div class="proof-pill-item is-featured" title="${esc(f.detail)}">
+                        <span class="proof-pill-step">${esc(f.step)} <span class="proof-pill-tag">${esc(f.badge)}</span></span>
+                        <span class="mono proof-pill-links">
+                          <a href="${LIVE_BSC_PINS.explorerTxPrefix}${esc(f.hash)}" target="_blank" rel="noopener noreferrer">${esc(f.hash.slice(0, 10))}… ↗</a>
+                          ·
+                          <a href="${LIVE_BSC_PINS.gnomaTxPrefix}${esc(f.hash)}" target="_blank" rel="noopener noreferrer">Gnoma</a>
+                        </span>
+                      </div>
+                    `,
+                  ).join("")}
+                </div>
+                <div class="proof-pills" style="margin-bottom:0.65rem;">
+                  ${VERIFIED_MAINNET_PROOFS.map(
+                    p => `
+                      <div class="proof-pill-item" title="${esc(p.detail)}">
+                        <span class="proof-pill-step">${esc(p.step)}</span>
+                        <span class="mono proof-pill-links">
+                          <a href="${LIVE_BSC_PINS.explorerTxPrefix}${esc(p.hash)}" target="_blank" rel="noopener noreferrer">${esc(p.hash.slice(0, 10))}… ↗</a>
+                          ·
+                          <a href="${LIVE_BSC_PINS.gnomaTxPrefix}${esc(p.hash)}" target="_blank" rel="noopener noreferrer">Gnoma</a>
+                        </span>
+                      </div>
+                    `,
+                  ).join("")}
+                </div>
                 <p style="margin:0 0 0.5rem;font-size:0.83rem;color:var(--ink-2);">
                   Settled directly on BSC Mainnet (<code>chainId 56</code>) against official AnomaPay ProtocolAdapter v2.0.2 (<code>0x96F77C…053b</code>), ERC-20 Forwarder (<code>0x4902fD…a607</code>), and zero-credential <code>pay.v2.prod.heliax.app</code> (35 official <code>feeEnabled</code> BSC tokens). Builds and checks transactions in-browser; AnomaPay's delegated prover generates the proof. Persistent SQLite Durable Object worker tracks nullifiers &amp; Same-Denomination Public Transfers with per-chunk cursor persistence and live block-lag reporting.
                 </p>
@@ -492,6 +551,7 @@ export function bindSampleHeroEvents(
   onRerender: () => void,
   onOpenJudgeLive?: (fragment: string) => void,
   onSelectAsset?: (symbol: HeroAssetSymbol) => void,
+  onRetryJudgeCheck?: () => void,
 ): void {
   container.querySelectorAll<HTMLButtonElement>("[data-hero-asset]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -528,6 +588,11 @@ export function bindSampleHeroEvents(
     if (hasLiveJudgePacket(JUDGE_LIVE_PACKET) && onOpenJudgeLive) {
       onOpenJudgeLive(JUDGE_LIVE_PACKET.liveFragment);
     }
+  });
+
+  container.querySelector("#hero-judge-retry-btn")?.addEventListener("click", () => {
+    announce("Retrying live on-chain remaining packet count check.");
+    onRetryJudgeCheck?.();
   });
 
   container.querySelector("#sample-open-btn")?.addEventListener("click", () => {
